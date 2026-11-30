@@ -1,0 +1,7 @@
+project_id = "ecomeansmobile"
+
+[functions.delete-account]
+verify_jwt = false
+
+[functions.cleaning-assistant]
+verify_jwt = false
