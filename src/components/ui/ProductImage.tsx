@@ -27,7 +27,7 @@ const PRODUCT_IMAGES: Record<string, number> = {
   'oven-grill-spray': require('@/assets/images/K6 - Kuchnia - Pierkarnik- Grill.png'),
   'kitchen-milk': require('@/assets/images/K7 - Kuchnia - Mleczko.png'),
   'dishwasher-gel': require('@/assets/images/K8 - Naczynia - Zel do zmywarki.png'),
-  'dish-rinse': require('@/assets/images/K9 - Nablyszczacz.png'),
+  'dish-rinse': require('@/assets/images/K9 - Naczynia - Nablyszczacz.png'),
   'toilet-gel': require('@/assets/images/K10  - Toaleta.png'),
   'kitchen-spray': require('@/assets/images/K11 - Kuchnia.png'),
   'floor-shine': require('@/assets/images/K12 - Podłoga - efekt połysku.png'),
