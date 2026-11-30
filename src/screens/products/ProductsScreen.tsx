@@ -135,6 +135,7 @@ export function ProductsScreen() {
               >
                 <ProductImage
                   categoryId={product.categoryId}
+                  productId={product.id}
                   size="sm"
                 />
 

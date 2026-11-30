@@ -111,6 +111,7 @@ export function ProductDetailScreen({
       >
         <ProductImage
           categoryId={product.categoryId}
+          productId={product.id}
           size="lg"
         />
 

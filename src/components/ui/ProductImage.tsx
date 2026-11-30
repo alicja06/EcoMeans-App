@@ -1,4 +1,5 @@
-﻿import { StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import { Image } from 'expo-image';
 import {
   CookingPot,
   Bath,
@@ -11,9 +12,18 @@ import type { ProductCategoryId } from '@/types';
 
 interface ProductImageProps {
   categoryId: ProductCategoryId;
+  productId?: string;
   size?: 'sm' | 'md' | 'lg';
   className?: string;
 }
+
+const PRODUCT_IMAGES: Record<string, number> = {
+  'kitchen-foam': require('@/assets/images/spray-do-kuchni-ecomeans.jpg'),
+  'bathroom-foam': require('@/assets/images/spray-do-lazienki-ecomeans.jpg'),
+  'floor-concentrate': require('@/assets/images/plyn-do-podlog-ecomeans.jpg'),
+  'floor-shine': require('@/assets/images/plyn-do-podlog-efekt-polysku-ecomeans.jpg'),
+  'dish-soap': require('@/assets/images/plyn-do-naczyn-ecomeans.jpg'),
+};
 
 const CATEGORY_STYLES: Record<
   ProductCategoryId,
@@ -52,10 +62,12 @@ const CATEGORY_STYLES: Record<
 
 export function ProductImage({
   categoryId,
+  productId,
   size = 'md',
 }: ProductImageProps) {
   const category = CATEGORY_STYLES[categoryId] ?? CATEGORY_STYLES.kitchen;
   const Icon = category.Icon;
+  const productImage = productId ? PRODUCT_IMAGES[productId] : undefined;
 
   const dimensions =
     size === 'sm'
@@ -75,7 +87,16 @@ export function ProductImage({
         },
       ]}
     >
-      <Icon size={dimensions.iconSize} color={category.color} />
+      {productImage ? (
+        <Image
+          source={productImage}
+          style={styles.image}
+          contentFit="contain"
+          transition={180}
+        />
+      ) : (
+        <Icon size={dimensions.iconSize} color={category.color} />
+      )}
 
       {size === 'lg' && (
         <View style={styles.labelContainer}>
@@ -92,6 +113,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderRadius: 20,
     overflow: 'hidden',
+  },
+  image: {
+    width: '100%',
+    height: '100%',
   },
   labelContainer: {
     position: 'absolute',

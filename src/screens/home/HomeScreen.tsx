@@ -352,6 +352,7 @@ export function HomeScreen() {
           >
             <ProductImage
               categoryId={product.categoryId}
+              productId={product.id}
               size="sm"
             />
 
