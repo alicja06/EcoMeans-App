@@ -41,6 +41,9 @@ export const PRODUCT_CATEGORY_ICONS: Record<ProductCategoryId, LucideIcon> = {
   bathroom: Bath,
   floors: Layers,
   dishes: Droplets,
+  windows: Package,
+  furniture: Sofa,
+  toilet: Droplets,
 };
 
 export const TIP_CATEGORY_ICONS: Record<TipCategoryId, LucideIcon> = {

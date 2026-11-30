@@ -5,9 +5,10 @@ import {
   Bath,
   SprayCan,
   Utensils,
+  Package,
+  Sofa,
+  Droplets,
 } from 'lucide-react-native';
-import { AppText } from '@/components/ui/AppText';
-
 import type { ProductCategoryId } from '@/types';
 
 interface ProductImageProps {
@@ -18,11 +19,18 @@ interface ProductImageProps {
 }
 
 const PRODUCT_IMAGES: Record<string, number> = {
-  'kitchen-foam': require('@/assets/images/spray-do-kuchni-ecomeans.jpg'),
-  'bathroom-foam': require('@/assets/images/spray-do-lazienki-ecomeans.jpg'),
-  'floor-concentrate': require('@/assets/images/plyn-do-podlog-ecomeans.jpg'),
-  'floor-shine': require('@/assets/images/plyn-do-podlog-efekt-polysku-ecomeans.jpg'),
-  'dish-soap': require('@/assets/images/plyn-do-naczyn-ecomeans.jpg'),
+  'window-spray': require('@/assets/images/K1 - Szyba.png'),
+  'furniture-spray': require('@/assets/images/K2 - Meble.png'),
+  'bathroom-spray': require('@/assets/images/K3 - Lazienka.png'),
+  'floor-soap': require('@/assets/images/K4 - Podloga.png'),
+  'kitchen-dishes-spray': require('@/assets/images/K5 - Kuchnia - Naczynia.png'),
+  'oven-grill-spray': require('@/assets/images/K6 - Kuchnia - Pierkarnik- Grill.png'),
+  'kitchen-milk': require('@/assets/images/K7 - Kuchnia - Mleczko.png'),
+  'dishwasher-gel': require('@/assets/images/K8 - Naczynia - Zel do zmywarki.png'),
+  'dish-rinse': require('@/assets/images/K9 - Nablyszczacz.png'),
+  'toilet-gel': require('@/assets/images/K10  - Toaleta.png'),
+  'kitchen-spray': require('@/assets/images/K11 - Kuchnia.png'),
+  'floor-shine': require('@/assets/images/K12 - Podłoga - efekt połysku.png'),
 };
 
 const CATEGORY_STYLES: Record<
@@ -58,6 +66,24 @@ const CATEGORY_STYLES: Record<
     label: 'Naczynia',
     Icon: Utensils,
   },
+  windows: {
+    backgroundColor: '#e9eff0',
+    color: '#4e4d4d',
+    label: 'Szyby',
+    Icon: Package,
+  },
+  furniture: {
+    backgroundColor: '#eee7dd',
+    color: '#806a43',
+    label: 'Meble',
+    Icon: Sofa,
+  },
+  toilet: {
+    backgroundColor: '#e4eddf',
+    color: '#3b742f',
+    label: 'Toaleta',
+    Icon: Droplets,
+  },
 };
 
 export function ProductImage({
@@ -83,7 +109,7 @@ export function ProductImage({
         {
           width: dimensions.width,
           height: dimensions.height,
-          backgroundColor: category.backgroundColor,
+          backgroundColor: '#ffffff',
         },
       ]}
     >
@@ -98,11 +124,6 @@ export function ProductImage({
         <Icon size={dimensions.iconSize} color={category.color} />
       )}
 
-      {size === 'lg' && (
-        <View style={styles.labelContainer}>
-          <AppText style={styles.label}>{category.label}</AppText>
-        </View>
-      )}
     </View>
   );
 }

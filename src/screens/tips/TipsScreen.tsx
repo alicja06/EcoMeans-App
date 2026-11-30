@@ -1,32 +1,20 @@
 ﻿
-import { useState } from 'react';
 import {
   Pressable,
   StyleSheet,
   View,
 } from 'react-native';
 import { Image } from 'expo-image';
-import { Bookmark, ChevronRight } from 'lucide-react-native';
 
 import { AppText } from '@/components/ui/AppText';
-import { TIPS, TIP_CATEGORIES } from '@/data/tips';
+import { TIP_CATEGORIES } from '@/data/tips';
 import { TIP_CATEGORY_ICONS } from '@/components/icons/categoryIcons';
-import { useAppStore } from '@/store/AppStoreContext';
 import { useNavigation } from '@/store/NavigationContext';
-import { useToast } from '@/store/ToastContext';
 import { ScreenHeader } from '@/components/layout/ScreenHeader';
-import type { TipCategoryId } from '@/types';
 import { fontFamilies } from '@/theme/typography';
 
 export function TipsScreen() {
-  const { state, toggleSavedTip } = useAppStore();
   const { navigate } = useNavigation();
-  const { showToast } = useToast();
-  const [category, setCategory] = useState<TipCategoryId | null>(null);
-
-  const tips = TIPS.filter(
-    (tip) => !category || tip.categoryId === category
-  );
 
   return (
     <View style={styles.container}>
@@ -46,19 +34,17 @@ export function TipsScreen() {
       <View style={styles.categories}>
         {TIP_CATEGORIES.map((item) => {
           const Icon = TIP_CATEGORY_ICONS[item.id];
-          const active = category === item.id;
 
           return (
             <Pressable
               key={item.id}
-              onPress={() => setCategory(active ? null : item.id)}
+              onPress={() =>
+                navigate({ name: 'tip-category', categoryId: item.id })
+              }
               accessibilityRole="button"
-              accessibilityState={{ selected: active }}
               style={({ pressed }) => [
                 styles.categoryCard,
-                active
-                  ? styles.categoryCardActive
-                  : styles.categoryCardInactive,
+                styles.categoryCardInactive,
                 pressed && styles.pressed,
               ]}
             >
@@ -78,85 +64,6 @@ export function TipsScreen() {
             </Pressable>
           );
         })}
-      </View>
-
-      <View style={styles.tipsList}>
-        {tips.map((tip) => {
-          const saved = state.savedTipIds.includes(tip.id);
-
-          const categoryName = TIP_CATEGORIES.find(
-            (item) => item.id === tip.categoryId
-          )?.name;
-
-          return (
-            <View key={tip.id} style={styles.tipRow}>
-              <Pressable
-                onPress={() =>
-                  navigate({ name: 'tip', tipId: tip.id })
-                }
-                accessibilityRole="button"
-                style={({ pressed }) => [
-                  styles.tipCard,
-                  pressed && styles.tipCardPressed,
-                ]}
-              >
-                <View style={styles.tipContent}>
-                  <AppText style={styles.tipMeta}>
-                    {categoryName} · {tip.readMinutes} min
-                  </AppText>
-
-                  <AppText style={styles.tipTitle}>
-                    {tip.title}
-                  </AppText>
-
-                  <AppText
-                    style={styles.tipSummary}
-                    numberOfLines={2}
-                  >
-                    {tip.summary}
-                  </AppText>
-                </View>
-
-                <ChevronRight
-                  size={18}
-                  color="#99968e"
-                />
-              </Pressable>
-
-              <Pressable
-                onPress={() => {
-                  toggleSavedTip(tip.id);
-                  showToast(
-                    saved
-                      ? 'Usunięto z zapisanych'
-                      : 'Zapisano poradę'
-                  );
-                }}
-                accessibilityRole="button"
-                accessibilityLabel={
-                  saved ? 'Usuń z zapisanych' : 'Zapisz poradę'
-                }
-                accessibilityState={{ selected: saved }}
-                style={({ pressed }) => [
-                  styles.bookmarkButton,
-                  pressed && styles.bookmarkPressed,
-                ]}
-              >
-                <Bookmark
-                  size={20}
-                  color="#3b742f"
-                  fill={saved ? '#3b742f' : 'transparent'}
-                />
-              </Pressable>
-            </View>
-          );
-        })}
-
-        {tips.length === 0 && (
-          <AppText style={styles.emptyText}>
-            Brak porad w tej kategorii.
-          </AppText>
-        )}
       </View>
     </View>
   );

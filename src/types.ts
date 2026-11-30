@@ -96,7 +96,14 @@ export type ApplianceId =
 
 export type TaskSource = "plan" | "user";
 
-export type ProductCategoryId = "kitchen" | "bathroom" | "floors" | "dishes";
+export type ProductCategoryId =
+  | "kitchen"
+  | "bathroom"
+  | "floors"
+  | "dishes"
+  | "windows"
+  | "furniture"
+  | "toilet";
 
 export type TipCategoryId =
   | "kitchen"
@@ -235,6 +242,7 @@ export type Route =
   | { name: "product"; productId: string }
   | { name: "calculators"; productId?: "floor-concentrate" | "dish-soap" | "floor-shine" }
   | { name: "tips" }
+  | { name: "tip-category"; categoryId: TipCategoryId }
   | { name: "tip"; tipId: string }
   | { name: "assistant" }
   | { name: "shopping" }

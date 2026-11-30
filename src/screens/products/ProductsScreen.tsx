@@ -2,7 +2,6 @@
 import { useState } from 'react';
 import {
   Pressable,
-  ScrollView,
   StyleSheet,
   View,
 } from 'react-native';
@@ -64,11 +63,7 @@ export function ProductsScreen() {
         }
       />
 
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.filters}
-      >
+      <View style={styles.filters}>
         {chips.map((chip) => {
           const active = filter === chip.value;
 
@@ -97,7 +92,7 @@ export function ProductsScreen() {
             </Pressable>
           );
         })}
-      </ScrollView>
+      </View>
 
       <View style={styles.productList}>
         {visible.length === 0 ? (
@@ -228,6 +223,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingTop: 4,
     paddingBottom: 16,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 8,
   },
   filterChip: {

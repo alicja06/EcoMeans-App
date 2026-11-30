@@ -9,6 +9,7 @@ import { ProductsScreen } from '@/screens/products/ProductsScreen';
 import { ProductDetailScreen } from '@/screens/products/ProductDetailScreen';
 import { CalculatorsScreen } from '@/screens/calculators/CalculatorsScreen';
 import { TipsScreen } from '@/screens/tips/TipsScreen';
+import { TipCategoryScreen } from '@/screens/tips/TipCategoryScreen';
 import { TipDetailScreen } from '@/screens/tips/TipDetailScreen';
 import { ShoppingListScreen } from '@/screens/shopping/ShoppingListScreen';
 import { ProfileScreen } from '@/screens/profile/ProfileScreen';
@@ -33,6 +34,8 @@ function renderRoute(route: Route) {
       return <CalculatorsScreen productId={route.productId} />;
     case 'tips':
       return <TipsScreen />;
+    case 'tip-category':
+      return <TipCategoryScreen categoryId={route.categoryId} />;
     case 'tip':
       return <TipDetailScreen tipId={route.tipId} />;
     case 'assistant':

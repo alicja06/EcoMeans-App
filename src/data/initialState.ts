@@ -5,7 +5,7 @@ export function createInitialState(): AppState {
   return {
     tasks: [],
     history: [],
-    favoriteProductIds: ['floor-concentrate'],
+    favoriteProductIds: ['window-spray'],
     savedTipIds: [],
     shoppingItems: [],
     profile: {
