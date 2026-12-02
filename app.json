@@ -4,16 +4,16 @@
     "slug": "EcoMeansMobile",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/images/icon.png",
+    "icon": "./assets/images/icon-ecomeans.png",
     "scheme": "ecomeansmobile",
     "userInterfaceStyle": "automatic",
     "ios": {},
     "android": {
       "package": "com.ecomeans.mobile",
       "adaptiveIcon": {
-        "backgroundColor": "#F5E6CE",
-        "foregroundImage": "./assets/images/android-icon-foreground.png",
-        "monochromeImage": "./assets/images/android-icon-monochrome.png"
+        "backgroundColor": "#E5EFDF",
+        "foregroundImage": "./assets/images/android-icon-foreground-ecomeans.png",
+        "monochromeImage": "./assets/images/android-icon-monochrome-ecomeans.png"
       },
       "predictiveBackGestureEnabled": false
     },
@@ -26,9 +26,9 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#F5E6CE",
-          "image": "./assets/images/splash-icon.png",
-          "imageWidth": 320
+          "backgroundColor": "#E5EFDF",
+          "image": "./assets/images/splash-icon-ecomeans.png",
+          "imageWidth": 180
         }
       ],
       "expo-secure-store",
