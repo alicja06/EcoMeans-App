@@ -87,14 +87,18 @@ export function AuthProvider({ children }: AuthProviderProps) {
       const finalization = finalizeAccountDeletionIfCompleted(operation, {
         checkStatus: async (currentOperation) => {
           if (sessionRef.current?.user.id !== currentOperation.userId) {
-            throw new Error("The deletion operation does not match the session.");
+            throw new Error(
+              "The deletion operation does not match the session.",
+            );
           }
 
           updateDeletionRecovery(currentOperation.userId, "checking");
           const status = await checkAccountDeletionStatus(currentOperation);
 
           if (sessionRef.current?.user.id !== currentOperation.userId) {
-            throw new Error("The session changed while checking deletion status.");
+            throw new Error(
+              "The session changed while checking deletion status.",
+            );
           }
 
           confirmedCompleted = status === "completed";
@@ -116,27 +120,29 @@ export function AuthProvider({ children }: AuthProviderProps) {
         },
         clearRecoveryHint: clearAccountDeletionRecoveryHint,
         clearOperation: clearAccountDeletionOperation,
-      }).then((status) => {
-        if (sessionRef.current?.user.id === operation.userId) {
-          if (status === "completed") {
-            updateDeletionRecovery(operation.userId, "completed");
-          } else {
-            updateDeletionRecovery(operation.userId, "pending");
+      })
+        .then((status) => {
+          if (sessionRef.current?.user.id === operation.userId) {
+            if (status === "completed") {
+              updateDeletionRecovery(operation.userId, "completed");
+            } else {
+              updateDeletionRecovery(operation.userId, "pending");
+            }
           }
-        }
-        return status;
-      }).catch(async (error: unknown) => {
-        if (sessionRef.current?.user.id === operation.userId) {
-          updateDeletionRecovery(
-            operation.userId,
-            confirmedCompleted ? "completed" : "unverified",
-            confirmedCompleted
-              ? "Usunięcie potwierdzono, ale nie udało się zakończyć lokalnego wylogowania."
-              : await describeAccountDeletionError(error),
-          );
-        }
-        throw error;
-      });
+          return status;
+        })
+        .catch(async (error: unknown) => {
+          if (sessionRef.current?.user.id === operation.userId) {
+            updateDeletionRecovery(
+              operation.userId,
+              confirmedCompleted ? "completed" : "unverified",
+              confirmedCompleted
+                ? "Usunięcie potwierdzono, ale nie udało się zakończyć lokalnego wylogowania."
+                : await describeAccountDeletionError(error),
+            );
+          }
+          throw error;
+        });
 
       finalizationPromises.current.set(operation.userId, finalization);
       void finalization.then(
@@ -204,10 +210,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
             return finalizeAccountDeletion(operation);
           },
         });
-        if (
-          !active ||
-          sessionRef.current?.user.id !== userId
-        ) {
+        if (!active || sessionRef.current?.user.id !== userId) {
           return;
         }
         if (status === null) {
@@ -257,14 +260,11 @@ export function AuthProvider({ children }: AuthProviderProps) {
       if (sessionRef.current?.user.id !== userId) return;
       if (status === null) setDeletionRecovery(null);
     } catch (error) {
-      if (
-        !finalizationStarted &&
-        sessionRef.current?.user.id === userId
-      ) {
+      if (!finalizationStarted && sessionRef.current?.user.id === userId) {
         updateDeletionRecovery(
           userId,
           "unverified",
-          "Nie udało się ponowić sprawdzenia statusu usunięcia konta.",
+          "Nie udało się sprawdzić statusu usunięcia konta.",
         );
       }
       console.error(

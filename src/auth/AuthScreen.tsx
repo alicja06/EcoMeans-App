@@ -12,6 +12,7 @@ import { AppText } from "@/components/ui/AppText";
 import { AppTextInput } from "@/components/ui/AppTextInput";
 import * as Linking from "expo-linking";
 import * as WebBrowser from "expo-web-browser";
+import { Eye, EyeOff } from "lucide-react-native";
 import { exchangeCodeForSessionOnce, supabase } from "@/lib/supabase";
 import { SafeAreaView } from "react-native-safe-area-context";
 import {
@@ -46,15 +47,20 @@ export function AuthScreen({ onAuthenticated, onBack }: AuthScreenProps) {
   const [forgotPassword, setForgotPassword] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [deletionOperation, setDeletionOperation] =
     useState<AccountDeletionOperation | null>(null);
-  const [deletionStatus, setDeletionStatus] =
-    useState<AccountDeletionStatus | "unverified" | null>(null);
-  const [deletionRecoveryHints, setDeletionRecoveryHints] =
-    useState<AccountDeletionRecoveryHint[]>([]);
+  const [deletionStatus, setDeletionStatus] = useState<
+    AccountDeletionStatus | "unverified" | null
+  >(null);
+  const [deletionRecoveryHints, setDeletionRecoveryHints] = useState<
+    AccountDeletionRecoveryHint[]
+  >([]);
   const [deletionRecoveryUserId, setDeletionRecoveryUserId] = useState<
     string | null
   >(null);
@@ -100,7 +106,9 @@ export function AuthScreen({ onAuthenticated, onBack }: AuthScreenProps) {
         const hints = await loadAccountDeletionRecoveryHints();
         if (active) setDeletionRecoveryHints(hints);
       } catch {
-        console.error('Nie udało się odczytać lokalnych danych odzyskiwania konta.');
+        console.error(
+          "Nie udało się odczytać lokalnych danych odzyskiwania konta.",
+        );
         if (active) setDeletionRecoveryHints([]);
       }
     }
@@ -123,9 +131,7 @@ export function AuthScreen({ onAuthenticated, onBack }: AuthScreenProps) {
 
     async function restoreMatchingDeletionStatus() {
       try {
-        const operation = await loadAccountDeletionOperation(
-          hint.userId,
-        );
+        const operation = await loadAccountDeletionOperation(hint.userId);
         if (!active) return;
 
         setDeletionRecoveryUserId(hint.userId);
@@ -145,7 +151,7 @@ export function AuthScreen({ onAuthenticated, onBack }: AuthScreenProps) {
         }
       } catch {
         if (active) {
-          console.error('Nie udało się wznowić sprawdzania usunięcia konta.');
+          console.error("Nie udało się wznowić sprawdzania usunięcia konta.");
           setDeletionRecoveryUserId(hint.userId);
           setDeletionStatus("unverified");
           setDeletionRecoveryError(
@@ -201,6 +207,15 @@ export function AuthScreen({ onAuthenticated, onBack }: AuthScreenProps) {
       return;
     }
 
+    if (
+      !forgotPassword &&
+      mode === "register" &&
+      password !== confirmPassword
+    ) {
+      setError("Hasła muszą być takie same.");
+      return;
+    }
+
     setError("");
     setMessage("");
     setLoading(true);
@@ -225,11 +240,13 @@ export function AuthScreen({ onAuthenticated, onBack }: AuthScreenProps) {
       }
 
       if (mode === "register") {
+        const emailRedirectTo = createEmailAuthCallbackUrl();
+        console.log("[EcoMeans] Email confirmation redirect:", emailRedirectTo);
         const { data, error } = await supabase.auth.signUp({
           email: email.trim(),
           password,
           options: {
-            emailRedirectTo: createEmailAuthCallbackUrl(),
+            emailRedirectTo,
           },
         });
 
@@ -253,8 +270,7 @@ export function AuthScreen({ onAuthenticated, onBack }: AuthScreenProps) {
         onAuthenticated();
       }
     } catch (err) {
-      const errorMessage =
-        err instanceof Error ? err.message : "";
+      const errorMessage = err instanceof Error ? err.message : "";
 
       const errorCode =
         typeof err === "object" && err !== null && "code" in err
@@ -364,6 +380,9 @@ export function AuthScreen({ onAuthenticated, onBack }: AuthScreenProps) {
 
   function changeMode(nextMode: "login" | "register") {
     setMode(nextMode);
+    setConfirmPassword("");
+    setShowPassword(false);
+    setShowConfirmPassword(false);
     setError("");
     setMessage("");
   }
@@ -385,9 +404,7 @@ export function AuthScreen({ onAuthenticated, onBack }: AuthScreenProps) {
         >
           <View style={styles.container}>
             <Pressable onPress={onBack} style={styles.backButton}>
-              <AppText style={styles.backText}>
-                ← Wróć
-              </AppText>
+              <AppText style={styles.backText}>← Wróć</AppText>
             </Pressable>
 
             <View style={styles.header}>
@@ -449,9 +466,7 @@ export function AuthScreen({ onAuthenticated, onBack }: AuthScreenProps) {
 
             <View style={styles.form}>
               <View style={styles.field}>
-                <AppText style={styles.label}>
-                  Adres e-mail
-                </AppText>
+                <AppText style={styles.label}>Adres e-mail</AppText>
                 <AppTextInput
                   value={email}
                   onChangeText={setEmail}
@@ -468,48 +483,108 @@ export function AuthScreen({ onAuthenticated, onBack }: AuthScreenProps) {
               </View>
 
               {!forgotPassword ? (
-                <View style={styles.field}>
-                  <AppText style={styles.label}>Hasło</AppText>
-                  <AppTextInput
-                    value={password}
-                    onChangeText={setPassword}
-                    secureTextEntry
-                    autoCapitalize="none"
-                    autoComplete={
-                      mode === "login" ? "current-password" : "new-password"
-                    }
-                    textContentType={
-                      mode === "login" ? "password" : "newPassword"
-                    }
-                    editable={!loading}
-                    placeholder="Minimum 6 znaków"
-                    placeholderTextColor="#999184"
-                    style={styles.input}
-                  />
-
-                  {mode === "login" ? (
-                    <Pressable
-                      onPress={() => {
-                        setForgotPassword(true);
-                        setError("");
-                        setMessage("");
-                        setPassword("");
-                      }}
-                      disabled={loading}
-                      style={{ alignSelf: "flex-end", paddingVertical: 4 }}
-                    >
-                      <AppText
-
-                        style={{
-                          color: "#3b742f",
-                          fontSize: 13,
-                        }}
+                <>
+                  <View style={styles.field}>
+                    <AppText style={styles.label}>Hasło</AppText>
+                    <View style={styles.passwordInputContainer}>
+                      <AppTextInput
+                        value={password}
+                        onChangeText={setPassword}
+                        secureTextEntry={!showPassword}
+                        autoCapitalize="none"
+                        autoComplete={
+                          mode === "login"
+                            ? "current-password"
+                            : "new-password"
+                        }
+                        textContentType={
+                          mode === "login" ? "password" : "newPassword"
+                        }
+                        editable={!loading}
+                        placeholder="Minimum 6 znaków"
+                        placeholderTextColor="#999184"
+                        style={[styles.input, styles.passwordInput]}
+                      />
+                      <Pressable
+                        onPress={() => setShowPassword((visible) => !visible)}
+                        disabled={loading}
+                        accessibilityRole="button"
+                        accessibilityLabel={
+                          showPassword ? "Ukryj hasło" : "Pokaż hasło"
+                        }
+                        style={styles.passwordToggle}
                       >
-                        Nie pamiętasz hasła?
-                      </AppText>
-                    </Pressable>
+                        {showPassword ? (
+                          <EyeOff size={20} color="#4e4d4d" />
+                        ) : (
+                          <Eye size={20} color="#4e4d4d" />
+                        )}
+                      </Pressable>
+                    </View>
+
+                    {mode === "login" ? (
+                      <Pressable
+                        onPress={() => {
+                          setForgotPassword(true);
+                          setError("");
+                          setMessage("");
+                          setPassword("");
+                          setShowPassword(false);
+                        }}
+                        disabled={loading}
+                        style={{ alignSelf: "flex-end", paddingVertical: 4 }}
+                      >
+                        <AppText
+                          style={{
+                            color: "#3b742f",
+                            fontSize: 13,
+                          }}
+                        >
+                          Nie pamiętasz hasła?
+                        </AppText>
+                      </Pressable>
+                    ) : null}
+                  </View>
+
+                  {mode === "register" ? (
+                    <View style={styles.field}>
+                      <AppText style={styles.label}>Powtórz hasło</AppText>
+                      <View style={styles.passwordInputContainer}>
+                        <AppTextInput
+                          value={confirmPassword}
+                          onChangeText={setConfirmPassword}
+                          secureTextEntry={!showConfirmPassword}
+                          autoCapitalize="none"
+                          autoComplete="new-password"
+                          textContentType="newPassword"
+                          editable={!loading}
+                          placeholder="Powtórz hasło"
+                          placeholderTextColor="#999184"
+                          style={[styles.input, styles.passwordInput]}
+                        />
+                        <Pressable
+                          onPress={() =>
+                            setShowConfirmPassword((visible) => !visible)
+                          }
+                          disabled={loading}
+                          accessibilityRole="button"
+                          accessibilityLabel={
+                            showConfirmPassword
+                              ? "Ukryj powtórzone hasło"
+                              : "Pokaż powtórzone hasło"
+                          }
+                          style={styles.passwordToggle}
+                        >
+                          {showConfirmPassword ? (
+                            <EyeOff size={20} color="#4e4d4d" />
+                          ) : (
+                            <Eye size={20} color="#4e4d4d" />
+                          )}
+                        </Pressable>
+                      </View>
+                    </View>
                   ) : null}
-                </View>
+                </>
               ) : null}
 
               {error ? (
@@ -706,6 +781,21 @@ const styles = StyleSheet.create({
     color: "#4e4d4d",
     fontSize: 14,
     fontFamily: "Sen",
+  },
+  passwordInputContainer: {
+    position: "relative",
+  },
+  passwordInput: {
+    paddingRight: 48,
+  },
+  passwordToggle: {
+    position: "absolute",
+    right: 4,
+    top: 0,
+    bottom: 0,
+    width: 44,
+    alignItems: "center",
+    justifyContent: "center",
   },
   label: {
     color: "#4e4d4d",
