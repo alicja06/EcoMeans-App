@@ -19,5 +19,35 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
     autoRefreshToken: true,
     persistSession: true,
     detectSessionInUrl: false,
+    flowType: 'pkce',
+    experimental: {
+      appendPkceFlowIdToRedirects: true,
+    },
   },
 });
+
+const pendingCodeExchanges = new Map<
+  string,
+  ReturnType<typeof supabase.auth.exchangeCodeForSession>
+>();
+
+export function exchangeCodeForSessionOnce(code: string, flowId?: string) {
+  const pendingExchange = pendingCodeExchanges.get(code);
+  if (pendingExchange) return pendingExchange;
+
+  const exchange = flowId
+    ? supabase.auth.exchangeCodeForSession(code, { flowId })
+    : supabase.auth.exchangeCodeForSession(code);
+
+  pendingCodeExchanges.set(code, exchange);
+
+  const clearPendingExchange = () => {
+    if (pendingCodeExchanges.get(code) === exchange) {
+      pendingCodeExchanges.delete(code);
+    }
+  };
+
+  void exchange.then(clearPendingExchange, clearPendingExchange);
+
+  return exchange;
+}

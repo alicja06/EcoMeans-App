@@ -10,6 +10,8 @@
 | `20261126152000_prepare_account_deletion.sql` | Przygotowanie usuwania konta |
 | `20261126162000_household_invitations_and_assignments.sql` | Właściciel gospodarstwa, kody zaproszeń i przypisania |
 | `20261127120000_household_write_rpcs.sql` | Aktualne RPC i kontrola bezpośrednich zapisów |
+| `20261201120000_bind_account_deletion_status_to_user.sql` | Powiązanie odczytu statusu usuwania z UID operacji i poprawne przekazanie roli właściciela podczas usuwania konta |
+| `20261201130000_reconcile_production_account_deletion.sql` | Transakcyjne uzgodnienie FK, RPC, triggerów i uprawnień usuwania konta dla istniejącej bazy |
 
 Bazowa migracja zachowuje końcowy schemat z historycznych skryptów 01–25. Kolejne migracje stosują zmiany późniejsze. Aktualne funkcje zapisu są zebrane w `20261127120000_household_write_rpcs.sql`; zawiera również poprawkę `created_by` przy zapisie planu, ochronę usuwania zadań i obsługę usuniętego autora historii.
 

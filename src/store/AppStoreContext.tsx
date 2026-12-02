@@ -5,6 +5,7 @@ import {
   useMemo,
   useReducer,
   useEffect,
+  useLayoutEffect,
   useState,
   useRef,
   type ReactNode,
@@ -29,6 +30,10 @@ import { createId } from "@/lib/ids";
 import { todayISO } from "@/lib/dates";
 import { useHousehold } from "@/auth/HouseholdContext";
 import { useAuth } from "@/auth/AuthContext";
+import {
+  isCurrentHouseholdRequest,
+  isMissingSingleRowError,
+} from "@/lib/householdResolution";
 import {
   loadHouseholdSnapshot,
   type HouseholdSyncVersions,
@@ -140,9 +145,23 @@ function getErrorMessage(error: unknown): string {
 }
 
 export function AppStoreProvider({ children }: { children: ReactNode }) {
-  const { householdId, loading: householdLoading } = useHousehold();
+  const {
+    householdId,
+    loading: householdLoading,
+    refreshHousehold,
+  } = useHousehold();
   const { user } = useAuth();
   const userId = user?.id;
+  const currentLoadKey =
+    householdId && userId
+      ? `${userId}:${householdId}`
+      : userId
+        ? `${userId}:no-household`
+        : null;
+  const currentLoadKeyRef = useRef(currentLoadKey);
+  useLayoutEffect(() => {
+    currentLoadKeyRef.current = currentLoadKey;
+  }, [currentLoadKey]);
 
   const [state, dispatch] = useReducer(appReducer, undefined, createEmptyState);
 
@@ -154,7 +173,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     shoppingItems: {},
   });
 
-  const [loadedHouseholdId, setLoadedHouseholdId] = useState<
+  const [loadedStateKey, setLoadedStateKey] = useState<
     string | null | undefined
   >(undefined);
 
@@ -179,6 +198,14 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     if (!householdId || !userId) return;
 
     const requestId = ++loadRequestRef.current;
+    const requestKey = currentLoadKey;
+    const isCurrentRequest = () =>
+      isCurrentHouseholdRequest(
+        requestId,
+        loadRequestRef.current,
+        requestKey,
+        currentLoadKeyRef.current,
+      );
 
     try {
       const snapshot = await loadHouseholdSnapshot(
@@ -187,7 +214,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         createEmptyState(),
       );
 
-      if (requestId !== loadRequestRef.current) return;
+      if (!isCurrentRequest()) return;
 
       versionsRef.current = snapshot.versions;
       stateRef.current = snapshot.state;
@@ -198,16 +225,27 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       });
 
       setLoadError(null);
-      setLoadedHouseholdId(householdId);
+      setLoadedStateKey(requestKey);
     } catch (error) {
-      if (requestId !== loadRequestRef.current) return;
+      if (!isCurrentRequest()) return;
+
+      if (isMissingSingleRowError(error)) {
+        const householdResult = await refreshHousehold();
+        if (
+          householdResult.status === "none" ||
+          householdResult.status === "stale" ||
+          !isCurrentRequest()
+        ) {
+          return;
+        }
+      }
 
       console.error("Błąd pobierania danych gospodarstwa:", error);
 
       setLoadError(getErrorMessage(error));
-      setLoadedHouseholdId(undefined);
+      setLoadedStateKey(undefined);
     }
-  }, [householdId, userId]);
+  }, [householdId, userId, currentLoadKey, refreshHousehold]);
 
   // Obsługa pierwszego pobrania danych i zmiany gospodarstwa.
   useEffect(() => {
@@ -239,7 +277,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
         setLoadError(null);
         setOperationError(null);
-        setLoadedHouseholdId(null);
+        setLoadedStateKey(currentLoadKey);
       });
 
       return () => {
@@ -255,7 +293,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         if (!active || requestId !== loadRequestRef.current) return;
 
         setLoadError("Nie udało się ustalić zalogowanego użytkownika.");
-        setLoadedHouseholdId(undefined);
+        setLoadedStateKey(undefined);
       });
 
       return () => {
@@ -268,7 +306,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     void Promise.resolve().then(() => {
       if (!active) return;
 
-      setLoadedHouseholdId(undefined);
+      setLoadedStateKey(undefined);
       setLoadError(null);
       setOperationError(null);
 
@@ -279,13 +317,18 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       active = false;
       loadRequestRef.current += 1;
     };
-  }, [householdId, householdLoading, userId, retryCount, refreshCloudState]);
+  }, [
+    householdId,
+    householdLoading,
+    userId,
+    currentLoadKey,
+    retryCount,
+    refreshCloudState,
+  ]);
 
   const stateReady =
     !householdLoading &&
-    (householdId
-      ? loadedHouseholdId === householdId
-      : loadedHouseholdId === null);
+    loadedStateKey === currentLoadKey;
 
   // Nasłuchiwanie zmian wprowadzonych przez innych domowników.
   useEffect(() => {

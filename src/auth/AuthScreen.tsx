@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Image,
   KeyboardAvoidingView,
@@ -12,17 +12,29 @@ import { AppText } from "@/components/ui/AppText";
 import { AppTextInput } from "@/components/ui/AppTextInput";
 import * as Linking from "expo-linking";
 import * as WebBrowser from "expo-web-browser";
-import { supabase } from "@/lib/supabase";
+import { exchangeCodeForSessionOnce, supabase } from "@/lib/supabase";
 import { SafeAreaView } from "react-native-safe-area-context";
 import {
   checkAccountDeletionStatus,
   clearAccountDeletionOperation,
+  clearAccountDeletionRecoveryHint,
   loadAccountDeletionOperation,
+  loadAccountDeletionRecoveryHints,
   type AccountDeletionOperation,
   type AccountDeletionStatus,
+  type AccountDeletionRecoveryHint,
 } from "@/lib/accountDeletion";
 
 WebBrowser.maybeCompleteAuthSession();
+
+const EMAIL_AUTH_CALLBACK_SCHEME = "ecomeansmobile";
+
+function createEmailAuthCallbackUrl(queryParams?: Record<string, string>) {
+  return Linking.createURL("auth/callback", {
+    scheme: EMAIL_AUTH_CALLBACK_SCHEME,
+    queryParams,
+  });
+}
 
 interface AuthScreenProps {
   onAuthenticated: () => void;
@@ -40,62 +52,133 @@ export function AuthScreen({ onAuthenticated, onBack }: AuthScreenProps) {
   const [deletionOperation, setDeletionOperation] =
     useState<AccountDeletionOperation | null>(null);
   const [deletionStatus, setDeletionStatus] =
-    useState<AccountDeletionStatus | null>(null);
+    useState<AccountDeletionStatus | "unverified" | null>(null);
+  const [deletionRecoveryHints, setDeletionRecoveryHints] =
+    useState<AccountDeletionRecoveryHint[]>([]);
+  const [deletionRecoveryUserId, setDeletionRecoveryUserId] = useState<
+    string | null
+  >(null);
+  const [deletionRecoveryError, setDeletionRecoveryError] = useState("");
   const [checkingDeletionStatus, setCheckingDeletionStatus] = useState(false);
+  const googleSignInInProgress = useRef(false);
+  const matchingDeletionHint = deletionRecoveryHints.find(
+    (hint) => hint.email === email.trim().toLowerCase(),
+  );
+  const showDeletionRecovery =
+    matchingDeletionHint?.userId === deletionRecoveryUserId;
+
+  const clearConfirmedDeletion = useCallback(
+    async (operation: AccountDeletionOperation) => {
+      setCheckingDeletionStatus(true);
+      setDeletionRecoveryError("");
+      try {
+        await clearAccountDeletionRecoveryHint(operation.userId);
+        await clearAccountDeletionOperation(operation.userId);
+        setDeletionOperation(null);
+        setDeletionStatus(null);
+        setDeletionRecoveryUserId(null);
+        setDeletionRecoveryHints((hints) =>
+          hints.filter((hint) => hint.userId !== operation.userId),
+        );
+      } catch {
+        setDeletionStatus("completed");
+        setDeletionRecoveryError(
+          "Usunięcie jest potwierdzone, ale nie udało się wyczyścić lokalnych danych odzyskiwania. Sprawdź status ponownie.",
+        );
+      } finally {
+        setCheckingDeletionStatus(false);
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     let active = true;
 
-    async function restoreDeletionStatus() {
+    async function loadRecoveryHint() {
       try {
-        const operation = await loadAccountDeletionOperation();
-        if (!active || !operation) return;
-
-        setDeletionOperation(operation);
-        setDeletionStatus('unknown');
-        setCheckingDeletionStatus(true);
-        const status = await checkAccountDeletionStatus(operation);
-        if (!active) return;
-
-        setDeletionStatus(status);
+        const hints = await loadAccountDeletionRecoveryHints();
+        if (active) setDeletionRecoveryHints(hints);
       } catch {
-        if (active) setDeletionStatus('unknown');
-      } finally {
-        if (active) setCheckingDeletionStatus(false);
+        console.error('Nie udało się odczytać lokalnych danych odzyskiwania konta.');
+        if (active) setDeletionRecoveryHints([]);
       }
     }
 
-    void restoreDeletionStatus();
+    void loadRecoveryHint();
     return () => {
       active = false;
     };
   }, []);
 
+  useEffect(() => {
+    let active = true;
+
+    if (!matchingDeletionHint) {
+      return () => {
+        active = false;
+      };
+    }
+    const hint = matchingDeletionHint;
+
+    async function restoreMatchingDeletionStatus() {
+      try {
+        const operation = await loadAccountDeletionOperation(
+          hint.userId,
+        );
+        if (!active) return;
+
+        setDeletionRecoveryUserId(hint.userId);
+        setDeletionRecoveryError("");
+        setCheckingDeletionStatus(true);
+        if (!operation) {
+          throw new Error("Stored operation not found.");
+        }
+
+        setDeletionOperation(operation);
+        setDeletionStatus("unverified");
+        const status = await checkAccountDeletionStatus(operation);
+        if (!active) return;
+        setDeletionStatus(status);
+        if (status === "completed") {
+          await clearConfirmedDeletion(operation);
+        }
+      } catch {
+        if (active) {
+          console.error('Nie udało się wznowić sprawdzania usunięcia konta.');
+          setDeletionRecoveryUserId(hint.userId);
+          setDeletionStatus("unverified");
+          setDeletionRecoveryError(
+            "Nie udało się potwierdzić operacji dla tego konta. Możesz ponowić sprawdzenie.",
+          );
+        }
+      } finally {
+        if (active) setCheckingDeletionStatus(false);
+      }
+    }
+
+    void restoreMatchingDeletionStatus();
+    return () => {
+      active = false;
+    };
+  }, [matchingDeletionHint, clearConfirmedDeletion]);
+
   async function handleCheckDeletionStatus() {
     if (!deletionOperation) return;
 
     setCheckingDeletionStatus(true);
+    setDeletionRecoveryError("");
+    setDeletionStatus("unverified");
     try {
       const status = await checkAccountDeletionStatus(deletionOperation);
       setDeletionStatus(status);
+      if (status === "completed") {
+        await clearConfirmedDeletion(deletionOperation);
+      }
     } catch {
-      setDeletionStatus('unknown');
-    } finally {
-      setCheckingDeletionStatus(false);
-    }
-  }
-
-  async function handleConfirmDeletionCompleted() {
-    if (deletionStatus !== 'completed' || !deletionOperation) return;
-
-    setCheckingDeletionStatus(true);
-    try {
-      await clearAccountDeletionOperation();
-      setDeletionOperation(null);
-      setMessage('Potwierdzono zakończenie i wyczyszczono dane operacji.');
-    } catch {
-      setMessage(
-        'Nie udało się wyczyścić danych operacji. Możesz ponowić potwierdzenie.',
+      setDeletionStatus("unverified");
+      setDeletionRecoveryError(
+        "Nie udało się potwierdzić statusu. Sprawdź ponownie później.",
       );
     } finally {
       setCheckingDeletionStatus(false);
@@ -124,8 +207,8 @@ export function AuthScreen({ onAuthenticated, onBack }: AuthScreenProps) {
 
     try {
       if (forgotPassword) {
-        const redirectTo = Linking.createURL("auth/callback", {
-          queryParams: { type: "recovery" },
+        const redirectTo = createEmailAuthCallbackUrl({
+          type: "recovery",
         });
 
         const { error } = await supabase.auth.resetPasswordForEmail(
@@ -146,7 +229,7 @@ export function AuthScreen({ onAuthenticated, onBack }: AuthScreenProps) {
           email: email.trim(),
           password,
           options: {
-            emailRedirectTo: Linking.createURL("auth/callback"),
+            emailRedirectTo: createEmailAuthCallbackUrl(),
           },
         });
 
@@ -170,22 +253,39 @@ export function AuthScreen({ onAuthenticated, onBack }: AuthScreenProps) {
         onAuthenticated();
       }
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Wystąpił błąd. Spróbuj ponownie.",
-      );
+      const errorMessage =
+        err instanceof Error ? err.message : "";
+
+      const errorCode =
+        typeof err === "object" && err !== null && "code" in err
+          ? String(err.code)
+          : "";
+
+      if (
+        errorCode === "invalid_credentials" ||
+        errorMessage.toLowerCase() === "invalid login credentials"
+      ) {
+        setError(
+          "Nieprawidłowy adres e-mail lub hasło. Sprawdź dane i spróbuj ponownie.",
+        );
+      } else {
+        setError(errorMessage || "Wystąpił błąd. Spróbuj ponownie.");
+      }
     } finally {
       setLoading(false);
     }
   }
 
   async function handleGoogleSignIn() {
+    if (loading || googleSignInInProgress.current) return;
+
+    googleSignInInProgress.current = true;
     setError("");
     setMessage("");
     setLoading(true);
 
     try {
       const redirectTo = Linking.createURL("auth/callback");
-      console.log("[GOOGLE REDIRECT URL]", redirectTo);
 
       const { data, error } = await supabase.auth.signInWithOAuth({
         provider: "google",
@@ -198,74 +298,66 @@ export function AuthScreen({ onAuthenticated, onBack }: AuthScreenProps) {
       if (error) throw error;
 
       if (!data.url) {
-        throw new Error("Nie udało się rozpocząć logowania Google.");
+        throw new Error();
+      }
+
+      if (!data.flowId) {
+        throw new Error();
       }
 
       const result = await WebBrowser.openAuthSessionAsync(
         data.url,
         redirectTo,
       );
-      console.log("[GOOGLE AUTH RESULT]", result);
 
       if (result.type === "cancel" || result.type === "dismiss") {
         return;
       }
 
       if (result.type !== "success") {
-        throw new Error("Logowanie Google nie zostało zakończone.");
+        throw new Error();
       }
 
       const callbackUrl = new URL(result.url);
+      const expectedCallbackUrl = new URL(redirectTo);
 
-      const hashParams = new URLSearchParams(
-        callbackUrl.hash.replace(/^#/, ""),
-      );
+      if (
+        callbackUrl.protocol !== expectedCallbackUrl.protocol ||
+        callbackUrl.host !== expectedCallbackUrl.host ||
+        callbackUrl.pathname !== expectedCallbackUrl.pathname ||
+        callbackUrl.username ||
+        callbackUrl.password
+      ) {
+        throw new Error();
+      }
 
       const oauthError =
-        callbackUrl.searchParams.get("error_description") ||
         callbackUrl.searchParams.get("error") ||
-        hashParams.get("error_description") ||
-        hashParams.get("error");
+        callbackUrl.searchParams.get("error_description");
 
       if (oauthError) {
-        throw new Error(oauthError);
+        throw new Error();
       }
 
       const code = callbackUrl.searchParams.get("code");
+      const callbackFlowId = callbackUrl.searchParams.get("sb_flow_id");
 
-      if (code) {
-        const { error: exchangeError } =
-          await supabase.auth.exchangeCodeForSession(code);
-
-        if (exchangeError) throw exchangeError;
-      } else {
-        const accessToken = hashParams.get("access_token");
-        const refreshToken = hashParams.get("refresh_token");
-
-        if (!accessToken || !refreshToken) {
-          throw new Error(
-            "Nie otrzymano kompletnych tokenów autoryzacyjnych Google.",
-          );
-        }
-
-        const { error: sessionError } = await supabase.auth.setSession({
-          access_token: accessToken,
-          refresh_token: refreshToken,
-        });
-
-        if (sessionError) throw sessionError;
+      if (!code || (callbackFlowId && callbackFlowId !== data.flowId)) {
+        throw new Error();
       }
 
-      onAuthenticated();
-    } catch (err) {
-      console.error("[GOOGLE ERROR]", err);
-
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Nie udało się zalogować przez Google.",
+      const { error: exchangeError } = await exchangeCodeForSessionOnce(
+        code,
+        data.flowId,
       );
+
+      if (exchangeError) throw exchangeError;
+
+      onAuthenticated();
+    } catch {
+      setError("Nie udało się zalogować przez Google. Spróbuj ponownie.");
     } finally {
+      googleSignInInProgress.current = false;
       setLoading(false);
     }
   }
@@ -432,28 +524,24 @@ export function AuthScreen({ onAuthenticated, onBack }: AuthScreenProps) {
                 </View>
               ) : null}
 
-              {deletionOperation || deletionStatus ? (
+              {showDeletionRecovery &&
+              (deletionOperation || deletionStatus || deletionRecoveryError) ? (
                 <View style={styles.messageBox}>
                   <AppText style={styles.messageText}>
                     {deletionStatus === "completed"
                       ? "Usunięcie konta zostało potwierdzone."
                       : deletionStatus === "pending"
                         ? "Usuwanie konta oczekuje na zakończenie."
-                        : "Nie udało się potwierdzić wyniku usuwania konta."}
+                        : "Nie można potwierdzić wyniku usuwania konta."}
                   </AppText>
-                  {deletionOperation && deletionStatus === "completed" ? (
-                    <Pressable
-                      onPress={() => void handleConfirmDeletionCompleted()}
-                      disabled={checkingDeletionStatus}
-                      style={styles.deletionStatusButton}
-                    >
-                      <AppText style={styles.deletionStatusButtonText}>
-                        {checkingDeletionStatus
-                          ? "Zapisywanie..."
-                          : "Potwierdź zakończenie"}
-                      </AppText>
-                    </Pressable>
-                  ) : deletionOperation ? (
+                  {deletionRecoveryError ? (
+                    <AppText style={styles.messageText}>
+                      {deletionRecoveryError}
+                    </AppText>
+                  ) : null}
+                  {deletionOperation &&
+                  (deletionStatus !== "completed" ||
+                    Boolean(deletionRecoveryError)) ? (
                     <Pressable
                       onPress={() => void handleCheckDeletionStatus()}
                       disabled={checkingDeletionStatus}

@@ -7,7 +7,7 @@ import {
   View,
 } from "react-native";
 import { Redirect, useLocalSearchParams } from "expo-router";
-import { supabase } from "@/lib/supabase";
+import { exchangeCodeForSessionOnce, supabase } from "@/lib/supabase";
 import { AppText } from "@/components/ui/AppText";
 import { AppTextInput } from "@/components/ui/AppTextInput";
 import { useAuth } from "@/auth/AuthContext";
@@ -20,6 +20,7 @@ export default function AuthCallbackScreen() {
     type?: string;
     error?: string;
     error_description?: string;
+    sb_flow_id?: string | string[];
   }>();
 
   const { user } = useAuth();
@@ -38,22 +39,51 @@ export default function AuthCallbackScreen() {
   );
   const [continueToApp, setContinueToApp] = useState(false);
   const handledInviteCode = useRef<string | null>(null);
+  const handledCallback = useRef<string | null>(null);
+
+  const callbackCode = Array.isArray(params.code) ? params.code[0] : params.code;
+  const callbackFlowId = Array.isArray(params.sb_flow_id)
+    ? params.sb_flow_id[0]
+    : params.sb_flow_id;
+  const callbackInvite = Array.isArray(params.invite)
+    ? params.invite[0]
+    : params.invite;
+  const callbackType = Array.isArray(params.type) ? params.type[0] : params.type;
+  const callbackError = Array.isArray(params.error)
+    ? params.error[0]
+    : params.error;
+  const callbackErrorDescription = Array.isArray(params.error_description)
+    ? params.error_description[0]
+    : params.error_description;
 
   useEffect(() => {
+    const callbackKey =
+      callbackCode ??
+      JSON.stringify([
+        callbackInvite,
+        callbackType,
+        callbackError,
+        callbackErrorDescription,
+      ]);
+
+    if (handledCallback.current === callbackKey) return;
+    handledCallback.current = callbackKey;
+
     let active = true;
 
     async function handleCallback() {
       try {
-        const oauthError =
-          params.error_description || params.error;
+        const oauthError = callbackErrorDescription || callbackError;
 
         if (oauthError) {
-          throw new Error(oauthError);
+          throw new Error();
         }
 
-        if (params.code) {
-          const { error } =
-            await supabase.auth.exchangeCodeForSession(params.code);
+        if (callbackCode) {
+          const { error } = await exchangeCodeForSessionOnce(
+            callbackCode,
+            callbackFlowId,
+          );
 
           if (error) throw error;
         }
@@ -66,23 +96,19 @@ export default function AuthCallbackScreen() {
           );
         }
 
-        if (params.invite) {
-          if (active) setPendingInviteCode(params.invite);
+        if (callbackInvite) {
+          if (active) setPendingInviteCode(callbackInvite);
           return;
         }
 
         if (active) {
           setStatus(
-            params.type === "recovery" ? "recovery" : "success",
+            callbackType === "recovery" ? "recovery" : "success",
           );
         }
-      } catch (err) {
+      } catch {
         if (active) {
-          setErrorMessage(
-            err instanceof Error
-              ? err.message
-              : "Wystąpił błąd podczas przetwarzania linku.",
-          );
+          setErrorMessage("Nie udało się przetworzyć linku. Spróbuj ponownie.");
           setStatus("error");
         }
       }
@@ -94,11 +120,12 @@ export default function AuthCallbackScreen() {
       active = false;
     };
   }, [
-    params.code,
-    params.invite,
-    params.type,
-    params.error,
-    params.error_description,
+    callbackCode,
+    callbackFlowId,
+    callbackInvite,
+    callbackType,
+    callbackError,
+    callbackErrorDescription,
   ]);
 
   useEffect(() => {
@@ -125,7 +152,7 @@ export default function AuthCallbackScreen() {
         await refreshHousehold();
 
         if (active) {
-          setStatus(params.type === "invite" ? "invite" : "success");
+          setStatus(callbackType === "invite" ? "invite" : "success");
         }
       } catch {
         if (active) {
@@ -142,7 +169,7 @@ export default function AuthCallbackScreen() {
     return () => {
       active = false;
     };
-  }, [params.type, pendingInviteCode, refreshHousehold, user]);
+  }, [callbackType, pendingInviteCode, refreshHousehold, user]);
 
   async function handlePasswordUpdate() {
     setErrorMessage("");

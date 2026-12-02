@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from "react";
 import {
   Modal,
   Pressable,
@@ -6,10 +6,10 @@ import {
   StyleSheet,
   Switch,
   View,
-} from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AppText } from '@/components/ui/AppText';
-import { AppTextInput } from '@/components/ui/AppTextInput';
+} from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { AppText } from "@/components/ui/AppText";
+import { AppTextInput } from "@/components/ui/AppTextInput";
 import {
   Bell,
   ChevronRight,
@@ -19,85 +19,118 @@ import {
   Trash2,
   User,
   Users,
-} from 'lucide-react-native';
+} from "lucide-react-native";
 
-import { useAuth } from '@/auth/AuthContext';
-import { useHousehold } from '@/auth/HouseholdContext';
-import { dayPartsLabel, timeBudgetLabel } from '@/data/home';
-import { useAppStore } from '@/store/AppStoreContext';
-import { useNavigation } from '@/store/NavigationContext';
-import { useToast } from '@/store/ToastContext';
-import { ScreenHeader } from '@/components/layout/ScreenHeader';
-import { PRODUCTS } from '@/data/products';
-import { TIPS } from '@/data/tips';
+import { useAuth } from "@/auth/AuthContext";
+import { useHousehold } from "@/auth/HouseholdContext";
+import { dayPartsLabel, timeBudgetLabel } from "@/data/home";
+import { useAppStore } from "@/store/AppStoreContext";
+import { useNavigation } from "@/store/NavigationContext";
+import { useToast } from "@/store/ToastContext";
+import { ScreenHeader } from "@/components/layout/ScreenHeader";
+import { PRODUCTS } from "@/data/products";
+import { TIPS } from "@/data/tips";
 import {
   checkAccountDeletionStatus,
-  clearAccountDeletionOperation,
   createAccountDeletionOperation,
   loadAccountDeletionOperation,
   requestAccountDeletion,
+  saveAccountDeletionRecoveryHint,
   saveAccountDeletionOperation,
   type AccountDeletionOperation,
   type AccountDeletionStatus,
-} from '@/lib/accountDeletion';
+} from "@/lib/accountDeletion";
 
 const COLORS = {
-  green: '#3b742f',
-  lightGreen: '#e8f0e2',
-  cream: '#f5e6ce',
-  text: '#4e4d4d',
-  muted: '#77766f',
-  white: '#ffffff',
-  border: '#e8e1d5',
-  danger: '#c0392b',
-  dangerLight: '#fbe9e7',
+  green: "#3b742f",
+  lightGreen: "#e8f0e2",
+  cream: "#f5e6ce",
+  text: "#4e4d4d",
+  muted: "#77766f",
+  white: "#ffffff",
+  border: "#e8e1d5",
+  danger: "#c0392b",
+  dangerLight: "#fbe9e7",
 };
 
 export function ProfileScreen() {
   const { state, updateProfile } = useAppStore();
   const { navigate, resetTo, startPlanEditing } = useNavigation();
-  const { signOut } = useAuth();
-  const { householdId } = useHousehold();
+  const { user, signOut, finalizeAccountDeletion } = useAuth();
+  const { householdId, householdName } = useHousehold();
   const { showToast } = useToast();
   const insets = useSafeAreaInsets();
+  const accountActionLock = useRef(false);
 
   const [nameDraft, setNameDraft] = useState(state.profile.name);
   const [accountOpen, setAccountOpen] = useState(false);
   const [confirmDeleteAccount, setConfirmDeleteAccount] = useState(false);
   const [accountAction, setAccountAction] = useState<
-    'signOut' | 'deleteAccount' | 'checkDeletion' | null
+    "signOut" | "deleteAccount" | "checkDeletion" | null
   >(null);
   const [accountError, setAccountError] = useState<string | null>(null);
   const [deletionOperation, setDeletionOperation] =
     useState<AccountDeletionOperation | null>(null);
-  const [deletionStatus, setDeletionStatus] =
-    useState<AccountDeletionStatus | null>(null);
+  const [deletionStatus, setDeletionStatus] = useState<
+    AccountDeletionStatus | "unverified" | null
+  >(null);
 
   const favorites = PRODUCTS.filter((product) =>
     state.favoriteProductIds.includes(product.id),
   );
 
-  const savedTips = TIPS.filter((tip) =>
-    state.savedTipIds.includes(tip.id),
-  );
+  const savedTips = TIPS.filter((tip) => state.savedTipIds.includes(tip.id));
 
   const { notifications } = state.profile;
 
   useEffect(() => {
-    if (!accountOpen) return;
+    if (!accountOpen || !user) return;
     let active = true;
+    const userId = user.id;
 
     async function restoreDeletionStatus() {
+      setDeletionOperation(null);
+      setDeletionStatus(null);
+      setAccountError(null);
+
       try {
-        const operation = await loadAccountDeletionOperation();
+        const operation = await loadAccountDeletionOperation(userId);
         if (!active || !operation) return;
 
         setDeletionOperation(operation);
-        setDeletionStatus('unknown');
-        const status = await checkAccountDeletionStatus(operation);
-        if (active) setDeletionStatus(status);
+        setDeletionStatus("unverified");
+        try {
+          const status = await checkAccountDeletionStatus(operation);
+          if (!active) return;
+          setDeletionStatus(status);
+
+          if (status === "completed") {
+            try {
+              await finalizeAccountDeletion(operation);
+            } catch {
+              if (active) {
+                setDeletionStatus("completed");
+                setAccountError(
+                  "Usunięcie zostało potwierdzone, ale lokalne wylogowanie nie powiodło się. Sprawdź status ponownie.",
+                );
+              }
+            }
+          }
+        } catch {
+          if (active) {
+            setDeletionStatus("unverified");
+            setAccountError(
+              "Nie udało się potwierdzić statusu. Operacja jest zachowana; sprawdź status ponownie.",
+            );
+          }
+        }
       } catch {
-        if (active) setDeletionStatus('unknown');
+        if (active) {
+          setDeletionStatus(null);
+          setAccountError(
+            "Nie udało się odczytać bezpiecznie zapisanej operacji usuwania konta.",
+          );
+        }
       }
     }
 
@@ -105,21 +138,21 @@ export function ProfileScreen() {
     return () => {
       active = false;
     };
-  }, [accountOpen]);
+  }, [accountOpen, user, finalizeAccountDeletion]);
 
   const notificationOptions = [
-    ['reminders', 'Przypomnienia o zadaniach'],
-    ['dailySummary', 'Podsumowanie dnia'],
-    ['newTips', 'Nowe porady'],
+    ["reminders", "Przypomnienia o zadaniach"],
+    ["dailySummary", "Podsumowanie dnia"],
+    ["newTips", "Nowe porady"],
   ] as const;
 
   function handleSaveName() {
     updateProfile({ name: nameDraft.trim() });
-    showToast('Zapisano imię');
+    showToast("Zapisano imię");
   }
 
   function closeAccount() {
-    if (accountAction) return;
+    if (accountAction || accountActionLock.current) return;
 
     setAccountOpen(false);
     setConfirmDeleteAccount(false);
@@ -127,113 +160,165 @@ export function ProfileScreen() {
   }
 
   async function handleSignOut() {
-    setAccountAction('signOut');
+    if (accountActionLock.current) return;
+    accountActionLock.current = true;
+    setAccountAction("signOut");
     setAccountError(null);
 
     try {
       await signOut();
       setAccountOpen(false);
+      resetTo({ name: "home" });
+    } catch {
+      console.error("Nie udało się wylogować.");
+      setAccountError("Nie udało się wylogować. Spróbuj ponownie.");
+    } finally {
+      accountActionLock.current = false;
       setAccountAction(null);
-      resetTo({ name: 'home' });
-    } catch (error) {
-      console.error('Nie udało się wylogować:', error);
-      setAccountAction(null);
-      setAccountError('Nie udało się wylogować. Spróbuj ponownie.');
     }
   }
 
   async function handleDeleteAccount() {
-    setAccountAction('deleteAccount');
+    if (accountActionLock.current) return;
+    accountActionLock.current = true;
+    setAccountAction("deleteAccount");
     setAccountError(null);
     let operation = deletionOperation;
     let operationSaved = Boolean(operation);
+    let requestStarted = false;
 
     try {
-      operation ??= await loadAccountDeletionOperation();
+      if (!user) {
+        throw new Error("An authenticated user is required.");
+      }
+
+      operation ??= await loadAccountDeletionOperation(user.id);
       operationSaved = Boolean(operation);
 
       if (!operation) {
-        operation = await createAccountDeletionOperation();
-        await saveAccountDeletionOperation(operation);
+        operation = await createAccountDeletionOperation(user.id);
+        await saveAccountDeletionOperation(user.id, operation);
         operationSaved = true;
       }
 
+      if (operation.userId !== user.id) {
+        throw new Error("The saved operation belongs to another account.");
+      }
+
+      await saveAccountDeletionRecoveryHint(user.id, user.email ?? null);
       setDeletionOperation(operation);
-      const status = await requestAccountDeletion(operation);
+      setDeletionStatus("unverified");
+      requestStarted = true;
+      let status: AccountDeletionStatus;
+      try {
+        status = await requestAccountDeletion(operation);
+      } catch {
+        try {
+          status = await checkAccountDeletionStatus(operation);
+        } catch {
+          setDeletionStatus("unverified");
+          setAccountError(
+            "Nie udało się potwierdzić wyniku. Operacja została zachowana; sprawdź jej status przed ponowieniem.",
+          );
+          return;
+        }
+      }
+
       setDeletionStatus(status);
-      setAccountAction(null);
-
-      if (status !== 'completed') {
+      if (status === "pending") {
         setAccountError(
-          status === 'pending'
-            ? 'Usuwanie oczekuje na zakończenie. Możesz sprawdzić status lub bezpiecznie ponowić próbę.'
-            : 'Nie udało się potwierdzić wyniku. Identyfikator operacji zapisano bezpiecznie; sprawdź status lub ponów próbę.',
+          "Usuwanie oczekuje na zakończenie. Sprawdź status przed ponowieniem próby.",
         );
         return;
       }
-    } catch {
-      setAccountAction(null);
-      if (!operationSaved || !operation) {
-        setAccountError(
-          'Nie udało się przygotować bezpiecznej operacji. Usuwanie konta nie zostało rozpoczęte. Zaktualizuj aplikację i spróbuj ponownie.',
-        );
-        return;
-      }
-
-      setDeletionOperation(operation);
-      setAccountError(
-        'Nie udało się potwierdzić wyniku. Operacja została zachowana; sprawdź status lub ponów próbę.',
-      );
 
       try {
-        setDeletionStatus(await checkAccountDeletionStatus(operation));
+        const finalStatus = await finalizeAccountDeletion(operation);
+        setDeletionStatus(finalStatus);
+        if (finalStatus === "pending") {
+          setAccountError(
+            "Operacja oczekuje na zakończenie. Sprawdź status przed ponowieniem.",
+          );
+        }
       } catch {
-        setDeletionStatus('unknown');
+        setDeletionStatus("completed");
+        setAccountError(
+          "Usunięcie zostało potwierdzone, ale lokalne wylogowanie nie powiodło się. Sprawdź status ponownie.",
+        );
       }
+    } catch {
+      if (!operationSaved || !operation) {
+        setAccountError(
+          "Nie udało się przygotować bezpiecznej operacji. Usuwanie konta nie zostało rozpoczęte. Zaktualizuj aplikację i spróbuj ponownie.",
+        );
+      } else {
+        setDeletionOperation(requestStarted ? operation : null);
+        setDeletionStatus(requestStarted ? "unverified" : null);
+        setAccountError(
+          requestStarted
+            ? "Nie udało się potwierdzić wyniku. Operacja została zachowana; sprawdź jej status przed ponowieniem."
+            : "Żądanie usunięcia nie zostało wysłane. Operacja została zachowana i można bezpiecznie spróbować ponownie.",
+        );
+      }
+    } finally {
+      accountActionLock.current = false;
+      setAccountAction(null);
     }
   }
 
   async function handleCheckDeletionStatus() {
-    setAccountAction('checkDeletion');
+    if (accountActionLock.current) return;
+    accountActionLock.current = true;
+    setAccountAction("checkDeletion");
     setAccountError(null);
+    let operation: AccountDeletionOperation | null = null;
+    let status: AccountDeletionStatus | null = null;
+
     try {
-      const operation =
-        deletionOperation ?? (await loadAccountDeletionOperation());
+      if (!user) {
+        throw new Error("An authenticated user is required.");
+      }
+
+      operation =
+        deletionOperation ?? (await loadAccountDeletionOperation(user.id));
 
       if (!operation) {
-        setDeletionStatus('unknown');
-        setAccountError('Nie znaleziono zapisanej operacji do sprawdzenia.');
+        setDeletionStatus("unverified");
+        setAccountError("Nie znaleziono zapisanej operacji do sprawdzenia.");
         return;
       }
 
-      setDeletionOperation(operation);
-      setDeletionStatus(await checkAccountDeletionStatus(operation));
-    } catch {
-      setDeletionStatus('unknown');
-      setAccountAction(null);
-      setAccountError(
-        'Nie udało się potwierdzić statusu. Możesz spróbować ponownie później.',
-      );
-      return;
-    } finally {
-      setAccountAction(null);
-    }
-  }
+      if (operation.userId !== user.id) {
+        throw new Error("The saved operation belongs to another account.");
+      }
 
-  async function finishAccountDeletion() {
-    setAccountAction('deleteAccount');
-    setAccountError(null);
-    try {
-      await signOut('local');
-      await clearAccountDeletionOperation();
-      setAccountOpen(false);
-      setAccountAction(null);
-      resetTo({ name: 'home' });
+      setDeletionOperation(operation);
+      setDeletionStatus("unverified");
+      status = await checkAccountDeletionStatus(operation);
+      setDeletionStatus(status);
+
+      if (status === "completed") {
+        await finalizeAccountDeletion(operation);
+      } else {
+        setAccountError(
+          "Usuwanie oczekuje na zakończenie. Sprawdź status przed ponowieniem próby.",
+        );
+      }
     } catch {
+      if (status === "completed") {
+        setDeletionStatus("completed");
+        setAccountError(
+          "Usunięcie zostało potwierdzone, ale lokalne wylogowanie nie powiodło się. Sprawdź status ponownie.",
+        );
+      } else {
+        setDeletionStatus("unverified");
+        setAccountError(
+          "Nie udało się potwierdzić statusu. Możesz spróbować ponownie później.",
+        );
+      }
+    } finally {
+      accountActionLock.current = false;
       setAccountAction(null);
-      setAccountError(
-        'Usunięcie konta zostało potwierdzone, ale nie udało się zakończyć lokalnej sesji. Spróbuj ponownie.',
-      );
     }
   }
 
@@ -252,7 +337,7 @@ export function ProfileScreen() {
             <View style={styles.userInfo}>
               <AppText style={styles.eyebrow}>Twoje imię</AppText>
               <AppText style={styles.userName} numberOfLines={1}>
-                {state.profile.name || 'Nie podano'}
+                {state.profile.name || "Nie podano"}
               </AppText>
             </View>
           </View>
@@ -286,16 +371,25 @@ export function ProfileScreen() {
           <AppText style={styles.sectionTitle}>
             Twój harmonogram sprzątania
           </AppText>
+          {householdName ? (
+            <AppText
+              style={styles.householdName}
+              numberOfLines={1}
+              ellipsizeMode="tail"
+            >
+              {householdName}
+            </AppText>
+          ) : null}
 
           <View style={styles.card}>
             <AppText style={styles.description}>
-              {timeBudgetLabel(state.home.timeBudget)} ·{' '}
+              {timeBudgetLabel(state.home.timeBudget)} ·{" "}
               {dayPartsLabel(state.home.dayParts)}
             </AppText>
 
             <AppText style={styles.description}>
-              Pomieszczenia: {state.home.places.length || 'brak'} ·
-              {' '}Urządzenia: {state.home.appliances.length || 'brak'}
+              Pomieszczenia: {state.home.places.length || "brak"} · Urządzenia:{" "}
+              {state.home.appliances.length || "brak"}
             </AppText>
 
             <Pressable
@@ -330,12 +424,10 @@ export function ProfileScreen() {
                     })
                   }
                   trackColor={{
-                    false: '#d8d4cc',
+                    false: "#d8d4cc",
                     true: COLORS.lightGreen,
                   }}
-                  thumbColor={
-                    notifications[key] ? COLORS.green : '#f4f3f0'
-                  }
+                  thumbColor={notifications[key] ? COLORS.green : "#f4f3f0"}
                 />
               </View>
             ))}
@@ -344,8 +436,8 @@ export function ProfileScreen() {
           <View style={styles.notice}>
             <Info size={17} color={COLORS.green} />
             <AppText style={styles.noticeText}>
-              Powiadomienia są na razie ustawieniami poglądowymi.
-              Nie są wysyłane.
+              Powiadomienia są na razie ustawieniami poglądowymi. Nie są
+              wysyłane.
             </AppText>
           </View>
         </View>
@@ -365,7 +457,7 @@ export function ProfileScreen() {
                   key={product.id}
                   onPress={() =>
                     navigate({
-                      name: 'product',
+                      name: "product",
                       productId: product.id,
                     })
                   }
@@ -374,9 +466,7 @@ export function ProfileScreen() {
                     pressed && styles.pressed,
                   ]}
                 >
-                  <AppText style={styles.listItemText}>
-                    {product.name}
-                  </AppText>
+                  <AppText style={styles.listItemText}>{product.name}</AppText>
                   <ChevronRight size={19} color={COLORS.muted} />
                 </Pressable>
               ))}
@@ -397,17 +487,13 @@ export function ProfileScreen() {
               {savedTips.map((tip) => (
                 <Pressable
                   key={tip.id}
-                  onPress={() =>
-                    navigate({ name: 'tip', tipId: tip.id })
-                  }
+                  onPress={() => navigate({ name: "tip", tipId: tip.id })}
                   style={({ pressed }) => [
                     styles.listItem,
                     pressed && styles.pressed,
                   ]}
                 >
-                  <AppText style={styles.listItemText}>
-                    {tip.title}
-                  </AppText>
+                  <AppText style={styles.listItemText}>{tip.title}</AppText>
                   <ChevronRight size={19} color={COLORS.muted} />
                 </Pressable>
               ))}
@@ -419,30 +505,23 @@ export function ProfileScreen() {
         <View style={styles.card}>
           <View style={styles.infoRow}>
             <Info size={19} color={COLORS.muted} />
-            <AppText style={styles.infoText}>
-              EcoMeans 0.1
-            </AppText>
+            <AppText style={styles.infoText}>EcoMeans 0.1</AppText>
           </View>
 
           <Pressable
-            onPress={() => navigate({ name: 'privacy' })}
-            style={({ pressed }) => [
-              styles.menuRow,
-              pressed && styles.pressed,
-            ]}
+            onPress={() => navigate({ name: "privacy" })}
+            style={({ pressed }) => [styles.menuRow, pressed && styles.pressed]}
           >
             <View style={styles.menuLabel}>
               <Shield size={19} color={COLORS.muted} />
-              <AppText style={styles.infoText}>
-                Polityka prywatności
-              </AppText>
+              <AppText style={styles.infoText}>Polityka prywatności</AppText>
             </View>
             <ChevronRight size={19} color={COLORS.muted} />
           </Pressable>
 
           {householdId ? (
             <Pressable
-              onPress={() => navigate({ name: 'household' })}
+              onPress={() => navigate({ name: "household" })}
               style={({ pressed }) => [
                 styles.menuRow,
                 pressed && styles.pressed,
@@ -464,16 +543,11 @@ export function ProfileScreen() {
               setAccountError(null);
               setAccountOpen(true);
             }}
-            style={({ pressed }) => [
-              styles.menuRow,
-              pressed && styles.pressed,
-            ]}
+            style={({ pressed }) => [styles.menuRow, pressed && styles.pressed]}
           >
             <View style={styles.menuLabel}>
               <Bell size={19} color={COLORS.muted} />
-              <AppText style={styles.infoText}>
-                Zarządzanie kontem
-              </AppText>
+              <AppText style={styles.infoText}>Zarządzanie kontem</AppText>
             </View>
             <ChevronRight size={19} color={COLORS.muted} />
           </Pressable>
@@ -503,9 +577,7 @@ export function ProfileScreen() {
             <View style={styles.modalHandle} />
 
             <View style={styles.modalHeader}>
-              <AppText style={styles.modalTitle}>
-                Zarządzanie kontem
-              </AppText>
+              <AppText style={styles.modalTitle}>Zarządzanie kontem</AppText>
 
               <Pressable
                 onPress={closeAccount}
@@ -522,35 +594,41 @@ export function ProfileScreen() {
               showsVerticalScrollIndicator={false}
             >
               <AppText style={styles.modalDescription}>
-                Zarządzaj dostępem do swojego konta. Usunięcie konta jest
-                trwałe i nie można go cofnąć.
+                Zarządzaj dostępem do swojego konta. Usunięcie konta jest trwałe
+                i nie można go cofnąć.
               </AppText>
 
               {accountError && (
-                <AppText style={styles.accountError}>
-                  {accountError}
-                </AppText>
+                <AppText style={styles.accountError}>{accountError}</AppText>
               )}
 
               {deletionStatus && (
                 <View style={styles.deletionStatusBox}>
                   <AppText style={styles.deletionStatusText}>
-                    {deletionStatus === 'completed'
-                      ? 'Usunięcie konta zostało potwierdzone.'
-                      : deletionStatus === 'pending'
-                        ? 'Usuwanie konta oczekuje na zakończenie.'
-                        : 'Nie udało się potwierdzić wyniku usuwania konta.'}
+                    {deletionStatus === "completed"
+                      ? "Usunięcie konta zostało potwierdzone."
+                      : deletionStatus === "pending"
+                        ? "Usuwanie konta oczekuje na zakończenie."
+                        : accountAction === "deleteAccount"
+                          ? "Usuwanie konta..."
+                          : accountAction === "checkDeletion"
+                            ? "Sprawdzanie statusu..."
+                            : "Nie udało się potwierdzić wyniku usuwania konta. Sprawdź status przed ponowieniem."}
                   </AppText>
-                  {deletionStatus === 'completed' ? (
-                    <Pressable
-                      onPress={() => void finishAccountDeletion()}
-                      disabled={accountAction !== null}
-                      style={styles.deletionStatusButton}
-                    >
-                      <AppText style={styles.deletionStatusButtonText}>
-                        Potwierdź zakończenie
-                      </AppText>
-                    </Pressable>
+                  {deletionStatus === "completed" ? (
+                    accountError ? (
+                      <Pressable
+                        onPress={() => void handleCheckDeletionStatus()}
+                        disabled={accountAction !== null}
+                        style={styles.deletionStatusButton}
+                      >
+                        <AppText style={styles.deletionStatusButtonText}>
+                          {accountAction === "checkDeletion"
+                            ? "Sprawdzanie..."
+                            : "Ponów finalizację"}
+                        </AppText>
+                      </Pressable>
+                    ) : null
                   ) : deletionOperation ? (
                     <View style={styles.deletionStatusActions}>
                       <Pressable
@@ -559,22 +637,22 @@ export function ProfileScreen() {
                         style={styles.deletionStatusButton}
                       >
                         <AppText style={styles.deletionStatusButtonText}>
-                          {accountAction === 'checkDeletion'
-                            ? 'Sprawdzanie...'
-                            : 'Sprawdź status'}
+                          {accountAction === "checkDeletion"
+                            ? "Sprawdzanie..."
+                            : "Sprawdź status"}
                         </AppText>
                       </Pressable>
-                      {deletionStatus === 'pending' ||
-                      deletionStatus === 'unknown' ? (
+                      {deletionStatus === "pending" ||
+                      deletionStatus === "unverified" ? (
                         <Pressable
                           onPress={() => void handleDeleteAccount()}
                           disabled={accountAction !== null}
                           style={styles.deletionStatusButton}
                         >
                           <AppText style={styles.deletionStatusButtonText}>
-                            {accountAction === 'deleteAccount'
-                              ? 'Ponawianie...'
-                              : 'Ponów usuwanie'}
+                            {accountAction === "deleteAccount"
+                              ? "Ponawianie..."
+                              : "Ponów usuwanie"}
                           </AppText>
                         </Pressable>
                       ) : null}
@@ -600,19 +678,19 @@ export function ProfileScreen() {
                 >
                   <LogOut size={18} color={COLORS.green} />
                   <AppText style={styles.signOutButtonText}>
-                    {accountAction === 'signOut'
-                      ? 'Wylogowywanie...'
-                      : 'Wyloguj się'}
+                    {accountAction === "signOut"
+                      ? "Wylogowywanie..."
+                      : "Wyloguj się"}
                   </AppText>
                 </Pressable>
 
-                {deletionStatus === 'completed' ? null : confirmDeleteAccount ? (
+                {deletionStatus === "completed" ||
+                deletionOperation ? null : confirmDeleteAccount ? (
                   <>
                     <AppText style={styles.warningText}>
                       Usuniemy konto i profil. Gospodarstwo oraz jego dane
-                      pozostaną dla pozostałych członków; jeśli jesteś
-                      ostatnim członkiem, usuniemy również gospodarstwo
-                      i powiązane dane.
+                      pozostaną dla pozostałych członków; jeśli jesteś ostatnim
+                      członkiem, usuniemy również gospodarstwo i powiązane dane.
                     </AppText>
 
                     <Pressable
@@ -631,9 +709,9 @@ export function ProfileScreen() {
                     >
                       <Trash2 size={18} color={COLORS.white} />
                       <AppText style={styles.deleteButtonConfirmText}>
-                        {accountAction === 'deleteAccount'
-                          ? 'Usuwanie konta...'
-                          : 'Usuń konto trwale'}
+                        {accountAction === "deleteAccount"
+                          ? "Usuwanie konta..."
+                          : "Usuń konto trwale"}
                       </AppText>
                     </Pressable>
 
@@ -694,8 +772,8 @@ const styles = StyleSheet.create({
     elevation: 1,
   },
   userRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 12,
   },
   avatar: {
@@ -703,8 +781,8 @@ const styles = StyleSheet.create({
     height: 48,
     borderRadius: 24,
     backgroundColor: COLORS.lightGreen,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
   },
   userInfo: {
     flex: 1,
@@ -712,24 +790,24 @@ const styles = StyleSheet.create({
   eyebrow: {
     color: COLORS.muted,
     fontSize: 12,
-    fontFamily: 'SenBold',
+    fontFamily: "SenBold",
   },
   userName: {
     color: COLORS.text,
     fontSize: 16,
-    fontFamily: 'SenBold',
+    fontFamily: "SenBold",
     marginTop: 2,
   },
   nameForm: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 8,
     marginTop: 4,
   },
   nameInput: {
     flex: 1,
     minWidth: 0,
-    backgroundColor: '#f7f5f0',
+    backgroundColor: "#f7f5f0",
     borderWidth: 1,
     borderColor: COLORS.border,
     borderRadius: 16,
@@ -737,7 +815,7 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     color: COLORS.text,
     fontSize: 14,
-    fontFamily: 'Sen',
+    fontFamily: "Sen",
   },
   saveButton: {
     backgroundColor: COLORS.green,
@@ -748,12 +826,19 @@ const styles = StyleSheet.create({
   saveButtonText: {
     color: COLORS.white,
     fontSize: 14,
-    fontFamily: 'SenBold',
+    fontFamily: "SenBold",
   },
   sectionTitle: {
     color: COLORS.text,
     fontSize: 17,
-    fontFamily: 'SenBold',
+    fontFamily: "SenBold",
+    marginBottom: 10,
+  },
+  householdName: {
+    color: COLORS.green,
+    fontSize: 15,
+    fontFamily: "SenBold",
+    marginTop: -4,
     marginBottom: 10,
   },
   description: {
@@ -765,18 +850,18 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.lightGreen,
     borderRadius: 16,
     paddingVertical: 13,
-    alignItems: 'center',
+    alignItems: "center",
     marginTop: 4,
   },
   editPlanText: {
     color: COLORS.green,
     fontSize: 14,
-    fontFamily: 'SenBold',
+    fontFamily: "SenBold",
   },
   notificationRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     gap: 12,
     paddingVertical: 7,
   },
@@ -784,11 +869,11 @@ const styles = StyleSheet.create({
     flex: 1,
     color: COLORS.text,
     fontSize: 14,
-    fontFamily: 'SenBold',
+    fontFamily: "SenBold",
   },
   notice: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
+    flexDirection: "row",
+    alignItems: "flex-start",
     gap: 9,
     marginTop: 10,
     paddingHorizontal: 4,
@@ -812,23 +897,23 @@ const styles = StyleSheet.create({
   },
   listItem: {
     minHeight: 54,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     gap: 12,
     paddingVertical: 13,
     borderBottomWidth: 1,
-    borderBottomColor: '#f0ece5',
+    borderBottomColor: "#f0ece5",
   },
   listItemText: {
     flex: 1,
     color: COLORS.text,
     fontSize: 14,
-    fontFamily: 'SenBold',
+    fontFamily: "SenBold",
   },
   infoRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 12,
     paddingBottom: 14,
     borderBottomWidth: 1,
@@ -837,19 +922,19 @@ const styles = StyleSheet.create({
   infoText: {
     color: COLORS.text,
     fontSize: 14,
-    fontFamily: 'SenBold',
+    fontFamily: "SenBold",
   },
   menuRow: {
     minHeight: 52,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     borderBottomWidth: 1,
     borderBottomColor: COLORS.border,
   },
   menuLabel: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 12,
   },
   pressed: {
@@ -857,11 +942,11 @@ const styles = StyleSheet.create({
   },
   modalOverlay: {
     flex: 1,
-    justifyContent: 'flex-end',
-    backgroundColor: 'rgba(0,0,0,0.35)',
+    justifyContent: "flex-end",
+    backgroundColor: "rgba(0,0,0,0.35)",
   },
   modalContent: {
-    maxHeight: '90%',
+    maxHeight: "90%",
     backgroundColor: COLORS.cream,
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
@@ -877,28 +962,28 @@ const styles = StyleSheet.create({
     paddingBottom: 8,
   },
   modalHandle: {
-    alignSelf: 'center',
+    alignSelf: "center",
     width: 42,
     height: 5,
     borderRadius: 3,
-    backgroundColor: '#c9c0b2',
+    backgroundColor: "#c9c0b2",
     marginBottom: 4,
   },
   modalHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     gap: 12,
   },
   modalTitle: {
     color: COLORS.text,
     fontSize: 19,
-    fontFamily: 'SenBold',
+    fontFamily: "SenBold",
   },
   closeText: {
     color: COLORS.green,
     fontSize: 13,
-    fontFamily: 'SenBold',
+    fontFamily: "SenBold",
   },
   modalDescription: {
     color: COLORS.text,
@@ -909,13 +994,13 @@ const styles = StyleSheet.create({
     color: COLORS.danger,
     fontSize: 13,
     lineHeight: 20,
-    fontFamily: 'SenBold',
+    fontFamily: "SenBold",
   },
   accountError: {
     color: COLORS.danger,
     fontSize: 13,
     lineHeight: 20,
-    fontFamily: 'SenBold',
+    fontFamily: "SenBold",
   },
   deletionStatusBox: {
     backgroundColor: COLORS.lightGreen,
@@ -927,30 +1012,30 @@ const styles = StyleSheet.create({
     color: COLORS.text,
     fontSize: 13,
     lineHeight: 20,
-    fontFamily: 'SenBold',
+    fontFamily: "SenBold",
   },
   deletionStatusActions: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
+    flexDirection: "row",
+    flexWrap: "wrap",
     gap: 14,
   },
   deletionStatusButton: {
-    alignSelf: 'flex-start',
+    alignSelf: "flex-start",
     paddingVertical: 4,
   },
   deletionStatusButtonText: {
     color: COLORS.green,
     fontSize: 13,
-    fontFamily: 'SenBold',
+    fontFamily: "SenBold",
   },
   accountActions: {
     gap: 10,
   },
   accountButton: {
     minHeight: 50,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
     gap: 9,
     borderRadius: 16,
     paddingHorizontal: 12,
@@ -961,7 +1046,7 @@ const styles = StyleSheet.create({
   signOutButtonText: {
     color: COLORS.green,
     fontSize: 14,
-    fontFamily: 'SenBold',
+    fontFamily: "SenBold",
   },
   deleteButton: {
     backgroundColor: COLORS.dangerLight,
@@ -969,7 +1054,7 @@ const styles = StyleSheet.create({
   deleteButtonText: {
     color: COLORS.danger,
     fontSize: 14,
-    fontFamily: 'SenBold',
+    fontFamily: "SenBold",
   },
   deleteButtonConfirm: {
     backgroundColor: COLORS.danger,
@@ -977,17 +1062,17 @@ const styles = StyleSheet.create({
   deleteButtonConfirmText: {
     color: COLORS.white,
     fontSize: 14,
-    fontFamily: 'SenBold',
+    fontFamily: "SenBold",
   },
   cancelDeleteButton: {
     minHeight: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
   },
   cancelDeleteButtonText: {
     color: COLORS.muted,
     fontSize: 14,
-    fontFamily: 'SenBold',
+    fontFamily: "SenBold",
   },
   disabledButton: {
     opacity: 0.6,
