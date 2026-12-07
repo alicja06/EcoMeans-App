@@ -7,7 +7,7 @@ import type {
   TimeBudget,
 } from "@/types";
 import { libraryTasksForHome } from "@/data/taskLibrary";
-import { dayPartsLabel, timeBudgetLabel } from "@/data/home";
+import { timeBudgetLabel } from "@/data/home";
 import {
   addDays,
   daysBetween,
@@ -706,7 +706,7 @@ export function planSubtitle(home: HomeProfile, today: string): string {
       ? "wtedy, kiedy masz czas"
       : timeBudgetLabel(home.timeBudget).toLowerCase();
 
-  return `${range} · ${budget} · ${dayPartsLabel(home.dayParts)}`;
+  return `${range} · ${budget}`;
 }
 
 export function dayHeadline(

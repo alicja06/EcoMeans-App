@@ -217,17 +217,6 @@ export const TASK_LIBRARY: LibraryTask[] = [
     "Raz w tygodniu",
   ),
   task(
-    "b-armatura",
-    "Odkamienianie armatury",
-    "bathroom",
-    "quarterly",
-    null,
-    15,
-    22,
-    (home) => hasPlace(home.places, "bathroom"),
-    "Okresowo",
-  ),
-  task(
     "b-odplywy",
     "Czyszczenie odpływów",
     "bathroom",

@@ -20,7 +20,6 @@ import type {
   CustomAppliance,
   CustomFrequencyRule,
   CustomRoom,
-  DayPart,
   HomeProfile,
   HouseholdSize,
   PetType,
@@ -30,7 +29,6 @@ import type {
 
 import {
   APPLIANCE_OPTIONS,
-  DAY_PART_OPTIONS,
   HOUSEHOLD_OPTIONS,
   PET_OPTIONS,
   SPECIAL_NEED_OPTIONS,
@@ -50,7 +48,7 @@ import {
 import { useNavigation } from "@/store/NavigationContext";
 import { useHousehold } from "@/auth/HouseholdContext";
 
-const STAGES = [1, 1, 2, 3, 4];
+const STAGES = [1, 1, 2, 3];
 
 const FREQUENCY_OPTIONS = [
   { value: "daily", label: "Codziennie" },
@@ -190,9 +188,7 @@ function ChoiceButton({
   return (
     <Pressable
       accessibilityRole={accessibilityRole}
-      accessibilityState={
-        accessibilityRole ? { checked: selected } : undefined
-      }
+      accessibilityState={accessibilityRole ? { checked: selected } : undefined}
       onPress={onPress}
       style={({ pressed }) => [
         styles.choice,
@@ -202,9 +198,7 @@ function ChoiceButton({
     >
       <AppText style={styles.choiceLabel}>{label}</AppText>
       {detail ? <AppText style={styles.choiceDetail}>{detail}</AppText> : null}
-    {selected ? (
-        <AppText style={styles.choiceCheck}>✓</AppText>
-      ) : null}
+      {selected ? <AppText style={styles.choiceCheck}>✓</AppText> : null}
     </Pressable>
   );
 }
@@ -271,9 +265,7 @@ export function OnboardingScreen() {
       ...home,
       places,
       pets: Array.isArray(home.pets) ? home.pets : [],
-      specialNeeds: Array.isArray(home.specialNeeds)
-        ? home.specialNeeds
-        : [],
+      specialNeeds: Array.isArray(home.specialNeeds) ? home.specialNeeds : [],
       customRooms: home.customRooms ?? [],
       customAppliances: home.customAppliances ?? [],
     };
@@ -317,11 +309,11 @@ export function OnboardingScreen() {
   const today = todayISO();
 
   useEffect(() => {
-    if (step !== 6) return;
+    if (step !== 5) return;
 
     const first = setTimeout(() => setGenerationMessage(1), 900);
     const second = setTimeout(() => setGenerationMessage(2), 1800);
-    const finish = setTimeout(() => setStep(7), 2800);
+    const finish = setTimeout(() => setStep(6), 2800);
 
     return () => {
       clearTimeout(first);
@@ -387,7 +379,7 @@ export function OnboardingScreen() {
   };
 
   const toggleList = <T extends string>(
-    key: "places" | "appliances" | "dayParts" | "pets" | "specialNeeds",
+    key: "places" | "appliances" | "pets" | "specialNeeds",
     id: T,
   ) => {
     setDraft((current) => {
@@ -402,7 +394,6 @@ export function OnboardingScreen() {
 
   const togglePlace = (id: RoomId) => toggleList("places", id);
   const toggleAppliance = (id: ApplianceId) => toggleList("appliances", id);
-  const toggleDayPart = (id: DayPart) => toggleList("dayParts", id);
   const togglePet = (id: PetType) => toggleList("pets", id);
   const toggleSpecialNeed = (id: CleaningNeed) =>
     toggleList("specialNeeds", id);
@@ -485,9 +476,7 @@ export function OnboardingScreen() {
     (step === 0 && draft.household !== null) ||
     (step === 1 && draft.smallChildren !== null) ||
     (step === 2 && draft.places.length > 0) ||
-    (step === 3 && draft.timeBudget !== null) ||
-    (step === 4 && draft.dayParts.length > 0) ||
-    step === 5;
+    (step === 3 && draft.timeBudget !== null);
 
   const addCustom = (roomId: RoomId) => {
     const title = customTitle.trim();
@@ -621,11 +610,7 @@ export function OnboardingScreen() {
   };
 
   const handleGeneratePlan = () => {
-    const fittedTasks = fitRoutineTasksToCapacity(
-      previewTasks,
-      draft,
-      today,
-    );
+    const fittedTasks = fitRoutineTasksToCapacity(previewTasks, draft, today);
     setSuggestedTasks((current) =>
       current.map((task) => {
         const fitted = fittedTasks.find((item) => item.id === task.id);
@@ -642,7 +627,7 @@ export function OnboardingScreen() {
 
     setPlannedTasks(generated);
     setGenerationMessage(0);
-    setStep(6);
+    setStep(5);
   };
 
   const handleAcceptPlan = async () => {
@@ -673,7 +658,7 @@ export function OnboardingScreen() {
   };
 
   const handleNext = () => {
-    if (step === 4) {
+    if (step === 3) {
       const allExcluded = Array.from(
         new Set([...(state.excludedLibraryTaskIds ?? []), ...excluded]),
       );
@@ -835,7 +820,6 @@ export function OnboardingScreen() {
           );
         })}
       </View>
-
     </View>
   );
 
@@ -861,7 +845,9 @@ export function OnboardingScreen() {
           : styles.planLoadWithinLimit,
       ]}
     >
-      <AppText style={styles.planLoadTitle}>Szacowane obciążenie tygodniowe</AppText>
+      <AppText style={styles.planLoadTitle}>
+        Szacowane obciążenie tygodniowe
+      </AppText>
       <AppText style={styles.planLoadText}>
         Zadania: {load.estimatedMinutes} min · dostępny czas:{" "}
         {load.availableMinutes} min
@@ -873,9 +859,9 @@ export function OnboardingScreen() {
       ) : null}
       {load.excessMinutes > 0 ? (
         <AppText style={styles.planLoadWarningText}>
-          To przekracza wybrany czas o około {load.excessMinutes} min tygodniowo.
-          Zmień częstotliwości lub usuń mniej pilne czynności — plan nie będzie
-          ich po cichu pomijał.
+          To przekracza wybrany czas o około {load.excessMinutes} min
+          tygodniowo. Zmień częstotliwości lub usuń mniej pilne czynności — plan
+          nie będzie ich po cichu pomijał.
         </AppText>
       ) : (
         <AppText style={styles.planLoadText}>
@@ -985,9 +971,8 @@ export function OnboardingScreen() {
           {draft.legacySpecialNeedsNote ? (
             <View style={styles.legacyNote}>
               <AppText style={styles.inputHint}>
-                Zachowaliśmy poprzednią notatkę „
-                {draft.legacySpecialNeedsNote}”. Nie zmienia ona
-                automatycznie harmonogramu.
+                Zachowaliśmy poprzednią notatkę „{draft.legacySpecialNeedsNote}
+                ”. Nie zmienia ona automatycznie harmonogramu.
               </AppText>
               <Pressable
                 onPress={() => patch({ legacySpecialNeedsNote: undefined })}
@@ -1112,30 +1097,6 @@ export function OnboardingScreen() {
       return (
         <View>
           {renderHeading(
-            "Kiedy możesz sprzątać?",
-            "Wybierz pory dnia, które zwykle najbardziej Ci odpowiadają. Poszczególnym czynnościom przypiszesz konkretne dni i terminy w ustawieniach harmonogramu.",
-          )}
-
-          {renderSectionTitle("Pory dnia")}
-
-          <View style={styles.options}>
-            {DAY_PART_OPTIONS.map((option) => (
-              <ChoiceButton
-                key={option.id}
-                selected={draft.dayParts.includes(option.id)}
-                label={option.label}
-                onPress={() => toggleDayPart(option.id)}
-              />
-            ))}
-          </View>
-        </View>
-      );
-    }
-
-    if (step === 5) {
-      return (
-        <View>
-          {renderHeading(
             "Jakie czynności uwzględnić w planie?",
             "Przygotowałam listę na podstawie informacji o Twoim domu. Sprawdź propozycje, zmień nazwy lub częstotliwość i usuń czynności, których nie potrzebujesz.",
           )}
@@ -1235,7 +1196,7 @@ export function OnboardingScreen() {
       );
     }
 
-    if (step === 6) {
+    if (step === 5) {
       return (
         <View style={styles.generation}>
           <ActivityIndicator size="large" color="#3b742f" />
@@ -1268,7 +1229,7 @@ export function OnboardingScreen() {
       );
     }
 
-    if (step === 7) {
+    if (step === 6) {
       const groups = [
         {
           id: "daily",
@@ -1776,14 +1737,14 @@ export function OnboardingScreen() {
           contentContainerStyle={styles.scrollContent}
           keyboardShouldPersistTaps="handled"
         >
-          {step < 5 ? (
+          {step < 4 ? (
             <>
               <AppText style={styles.stageLabel}>
-                Etap {STAGES[step]} z 5
+                Etap {STAGES[step]} z 4
               </AppText>
 
               <View style={styles.progressBar}>
-                {[1, 2, 3, 4, 5].map((stage) => (
+                {[1, 2, 3, 4].map((stage) => (
                   <View
                     key={stage}
                     style={[
@@ -1801,7 +1762,7 @@ export function OnboardingScreen() {
           {renderStepContent()}
         </ScrollView>
 
-        {step !== 6 ? (
+        {step !== 5 ? (
           <View style={styles.footer}>
             {saveError ? (
               <AppText style={styles.errorText}>{saveError}</AppText>
@@ -1810,16 +1771,16 @@ export function OnboardingScreen() {
             <View style={styles.footerButtons}>
               {step > 0 ? (
                 <ActionButton
-                  label={step === 7 ? "Zmień czynności" : "Wstecz"}
+                  label={step === 6 ? "Zmień czynności" : "Wstecz"}
                   secondary
                   onPress={() => {
                     setSaveError("");
-                    setStep(step === 7 ? 5 : step - 1);
+                    setStep(step === 6 ? 4 : step - 1);
                   }}
                 />
               ) : null}
 
-              {step < 5 ? (
+              {step < 4 ? (
                 <View style={styles.footerPrimary}>
                   <ActionButton
                     label="Dalej"
@@ -1827,14 +1788,14 @@ export function OnboardingScreen() {
                     onPress={handleNext}
                   />
                 </View>
-              ) : step === 5 ? (
+              ) : step === 4 ? (
                 <View style={styles.footerPrimary}>
                   <ActionButton
                     label="Ułóż mój harmonogram"
                     onPress={handleGeneratePlan}
                   />
                 </View>
-              ) : step === 7 ? (
+              ) : step === 6 ? (
                 <View style={styles.footerPrimary}>
                   <ActionButton
                     label={saving ? "Zapisywanie…" : "Zatwierdź plan"}

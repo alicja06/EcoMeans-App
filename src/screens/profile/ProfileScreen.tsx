@@ -23,7 +23,7 @@ import {
 
 import { useAuth } from "@/auth/AuthContext";
 import { useHousehold } from "@/auth/HouseholdContext";
-import { dayPartsLabel, timeBudgetLabel } from "@/data/home";
+import { timeBudgetLabel } from "@/data/home";
 import { useAppStore } from "@/store/AppStoreContext";
 import { useNavigation } from "@/store/NavigationContext";
 import { useToast } from "@/store/ToastContext";
@@ -383,8 +383,7 @@ export function ProfileScreen() {
 
           <View style={styles.card}>
             <AppText style={styles.description}>
-              {timeBudgetLabel(state.home.timeBudget)} ·{" "}
-              {dayPartsLabel(state.home.dayParts)}
+              {timeBudgetLabel(state.home.timeBudget)}
             </AppText>
 
             <AppText style={styles.description}>
