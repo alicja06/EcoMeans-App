@@ -127,10 +127,15 @@ export function HouseholdMembersScreen() {
     }
   }
 
-  async function handleSendEmailInvite() {
-    const email = inviteEmail.trim().toLowerCase();
+  async function handleSendEmailInvite(emailOverride?: string) {
+    const email = (emailOverride ?? inviteEmail).trim().toLowerCase();
 
     if (!householdId || !email || busyAction) return;
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setActionError('Wpisz poprawny adres e-mail domownika.');
+      return;
+    }
 
     setBusyAction('email');
     setActionError(null);
@@ -148,7 +153,7 @@ export function HouseholdMembersScreen() {
     } catch (requestError) {
       console.error('Nie udało się wysłać zaproszenia e-mailem:', requestError);
       setActionError(
-        'Nie udało się wysłać e-maila. Sprawdź konfigurację SMTP w Supabase. Jeśli ta osoba ma już konto EcoMeans, udostępnij jej kod.',
+        'Nie udało się wysłać e-maila. Jeśli ta osoba ma już konto EcoMeans, udostępnij jej kod.',
       );
     } finally {
       setBusyAction(null);
@@ -298,10 +303,17 @@ export function HouseholdMembersScreen() {
               value={inviteEmail}
               onChangeText={setInviteEmail}
               keyboardType="email-address"
+              inputMode="email"
               autoCapitalize="none"
               autoCorrect={false}
               autoComplete="email"
               textContentType="emailAddress"
+              returnKeyType="send"
+              enterKeyHint="send"
+              submitBehavior="submit"
+              onSubmitEditing={(event) =>
+                void handleSendEmailInvite(event.nativeEvent.text)
+              }
               maxLength={254}
               editable={busyAction === null}
               placeholder="Adres e-mail domownika"

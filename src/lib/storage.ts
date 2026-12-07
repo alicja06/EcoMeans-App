@@ -192,6 +192,7 @@ export function normalizeHomeProfile(
 
 export function loadState(householdId: string): AppState | null {
   try {
+    if (typeof window === 'undefined') return null;
     const raw = window.localStorage.getItem(getStorageKey(householdId));
     if (!raw) return null;
 
@@ -232,6 +233,7 @@ export function loadState(householdId: string): AppState | null {
 
 export function saveState(householdId: string, state: AppState): void {
   try {
+    if (typeof window === 'undefined') return;
     window.localStorage.setItem(
       getStorageKey(householdId),
       JSON.stringify(state)

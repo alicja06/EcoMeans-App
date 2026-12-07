@@ -1,4 +1,10 @@
-import { ScrollView, View, StyleSheet } from 'react-native';
+import {
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  View,
+  StyleSheet,
+} from 'react-native';
 
 import { useNavigation } from '@/store/NavigationContext';
 import { AssistantScreen } from '@/screens/assistant/AssistantScreen';
@@ -61,17 +67,27 @@ export function ScreenRouter() {
   }
 
   return (
-    <ScrollView
-      key={JSON.stringify(route)}
-      style={styles.container}
-      contentContainerStyle={styles.content}
-      showsVerticalScrollIndicator={false}
-      keyboardShouldPersistTaps="handled"
+    <KeyboardAvoidingView
+      style={styles.fullScreen}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      keyboardVerticalOffset={0}
     >
-      <View style={styles.screen}>
-        {renderRoute(route)}
-      </View>
-    </ScrollView>
+      <ScrollView
+        key={JSON.stringify(route)}
+        style={styles.container}
+        contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode={
+          Platform.OS === 'ios' ? 'interactive' : 'on-drag'
+        }
+        automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
+      >
+        <View style={styles.screen}>
+          {renderRoute(route)}
+        </View>
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 
