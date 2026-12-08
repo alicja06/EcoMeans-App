@@ -22,6 +22,7 @@ import type {
   Profile,
   RoomId,
   ShoppingItem,
+  TaskClass,
 } from "@/types";
 
 import { appReducer, type AppAction } from "@/store/appReducer";
@@ -67,6 +68,7 @@ export interface NewTaskInput {
   minutes?: number;
   libraryId?: string | null;
   scheduleNote?: string | null;
+  taskClass?: TaskClass;
 }
 
 export type TaskPatch = Partial<
@@ -81,6 +83,7 @@ export type TaskPatch = Partial<
     | "enabled"
     | "scheduleNote"
     | "customRule"
+    | "taskClass"
   >
 >;
 
@@ -92,8 +95,8 @@ export interface AppStore {
   dismissOperationError: () => void;
   retryLoading: () => void;
   toggleTaskDone: (taskId: string) => void;
-  addTask: (input: NewTaskInput) => void;
-  updateTask: (taskId: string, patch: TaskPatch) => void;
+  addTask: (input: NewTaskInput) => Promise<boolean>;
+  updateTask: (taskId: string, patch: TaskPatch) => Promise<boolean>;
   skipTask: (taskId: string) => void;
   postponeTask: (taskId: string) => void;
   deleteTask: (taskId: string) => void;
@@ -392,7 +395,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     async (action: AppAction, taskId: string) => {
       if (!householdId) {
         commitAction(action);
-        return;
+        setOperationError(null);
+        return true;
       }
 
       try {
@@ -400,7 +404,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           (task) => task.id === taskId,
         );
 
-        if (!currentTask) return;
+        if (!currentTask) return false;
 
         const expectedVersion = versionsRef.current.tasks[taskId];
 
@@ -416,6 +420,16 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           throw new Error("Nie udało się przygotować zmiany zadania.");
         }
 
+        if (action.type === "updateTask") {
+          const settingsResult = await updateHouseholdSettings(
+            householdId,
+            versionsRef.current.household,
+            nextState.home,
+            nextState.excludedLibraryTaskIds ?? [],
+          );
+          versionsRef.current.household = readVersion(settingsResult.row_version);
+        }
+
         const result = await saveHouseholdTask(
           householdId,
           updatedTask,
@@ -426,11 +440,14 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
         stateRef.current = nextState;
         dispatch(action);
+        setOperationError(null);
+        return true;
       } catch (error) {
         await handleWriteError(error);
+        return false;
       }
     },
-    [householdId, commitAction, handleWriteError],
+    [householdId, commitAction, handleWriteError, setOperationError],
   );
 
   // Wykonanie zadania i cofnięcie wykonania.
@@ -521,6 +538,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         enabled: true,
         libraryId: input.libraryId ?? null,
         scheduleNote: input.scheduleNote ?? null,
+        taskClass: input.taskClass ?? "regular",
         source: "user",
       };
 
@@ -531,20 +549,33 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
       if (!householdId) {
         commitAction(action);
-        return;
+        setOperationError(null);
+        return true;
       }
 
       try {
+        const nextState = appReducer(stateRef.current, action);
+        const settingsResult = await updateHouseholdSettings(
+          householdId,
+          versionsRef.current.household,
+          nextState.home,
+          nextState.excludedLibraryTaskIds ?? [],
+        );
+        versionsRef.current.household = readVersion(settingsResult.row_version);
         const result = await saveHouseholdTask(householdId, task, null);
 
         versionsRef.current.tasks[task.id] = readVersion(result.row_version);
 
-        commitAction(action);
+        stateRef.current = nextState;
+        dispatch(action);
+        setOperationError(null);
+        return true;
       } catch (error) {
         await handleWriteError(error);
+        return false;
       }
     },
-    [householdId, commitAction, handleWriteError],
+    [householdId, commitAction, handleWriteError, setOperationError],
   );
 
   const updateTask = useCallback(
@@ -611,10 +642,20 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
         delete versionsRef.current.tasks[taskId];
 
-        commitAction({
+        const action: AppAction = {
           type: "deleteTask",
           taskId,
-        });
+        };
+        const nextState = appReducer(stateRef.current, action);
+        const settingsResult = await updateHouseholdSettings(
+          householdId,
+          versionsRef.current.household,
+          nextState.home,
+          nextState.excludedLibraryTaskIds ?? [],
+        );
+        versionsRef.current.household = readVersion(settingsResult.row_version);
+        stateRef.current = nextState;
+        dispatch(action);
 
         // Usunięcie zadania bibliotecznego może również
         // zmienić excluded_library_task_ids w gospodarstwie.

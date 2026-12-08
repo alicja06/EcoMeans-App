@@ -1,4 +1,5 @@
 ﻿
+import { useState } from 'react';
 import {
   Pressable,
   StyleSheet,
@@ -25,6 +26,8 @@ export function TaskLibrarySheet({
   const { state, addTask } = useAppStore();
   const { showToast } = useToast();
   const today = todayISO();
+  const [addingId, setAddingId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   const isAdded = (
     libraryId: string,
@@ -60,13 +63,55 @@ export function TaskLibrarySheet({
     },
   ];
 
+  const handleAdd = async (item: (typeof TASK_LIBRARY)[number]) => {
+    if (addingId) return;
+
+    setAddingId(item.id);
+    setError(null);
+    try {
+      const saved = await addTask({
+        roomId: item.roomId,
+        title: item.title,
+        frequency: item.frequency,
+        customDays: item.customDays,
+        customRule: item.customRule,
+        startDate: today,
+        minutes: item.minutes,
+        libraryId: item.id,
+        scheduleNote: item.scheduleNote,
+        taskClass: item.taskClass,
+      });
+
+      if (!saved) {
+        setError('Nie udało się dodać czynności. Spróbuj ponownie.');
+        return;
+      }
+
+      showToast(`Dodano: ${item.title}`);
+    } catch (addError) {
+      setError(
+        addError instanceof Error
+          ? addError.message
+          : 'Nie udało się dodać czynności. Spróbuj ponownie.',
+      );
+    } finally {
+      setAddingId(null);
+    }
+  };
+
   return (
     <Sheet
       title="Biblioteka czynności"
       onClose={onClose}
+      fillHeight
     >
       <View style={styles.container}>
         <DemoNotice text="Częstotliwości i czasy są przykładowymi wartościami startowymi. Możesz je zmienić po dodaniu zadania." />
+        {error ? (
+          <View style={styles.error} accessibilityRole="alert">
+            <AppText style={styles.errorText}>{error}</AppText>
+          </View>
+        ) : null}
 
         {groups.map((group) => (
           <View key={group.id} style={styles.group}>
@@ -105,24 +150,12 @@ export function TaskLibrarySheet({
                     </View>
 
                     <Pressable
-                      disabled={added}
-                      onPress={() => {
-                        addTask({
-                          roomId: item.roomId,
-                          title: item.title,
-                          frequency: item.frequency,
-                          customDays: item.customDays,
-                          customRule: item.customRule,
-                          startDate: today,
-                          minutes: item.minutes,
-                          libraryId: item.id,
-                          scheduleNote: item.scheduleNote,
-                        });
-
-                        showToast(`Dodano: ${item.title}`);
-                      }}
+                      disabled={added || addingId !== null}
+                      onPress={() => void handleAdd(item)}
                       accessibilityRole="button"
-                      accessibilityState={{ disabled: added }}
+                      accessibilityState={{
+                        disabled: added || addingId !== null,
+                      }}
                       style={({ pressed }) => [
                         styles.addButton,
                         added
@@ -147,7 +180,11 @@ export function TaskLibrarySheet({
                             : styles.addButtonTextActive,
                         ]}
                       >
-                        {added ? 'Dodane' : 'Dodaj'}
+                        {addingId === item.id
+                          ? 'Dodawanie…'
+                          : added
+                            ? 'Dodane'
+                            : 'Dodaj'}
                       </AppText>
                     </Pressable>
                   </View>
@@ -165,6 +202,16 @@ const styles = StyleSheet.create({
   container: {
     gap: 24,
     paddingBottom: 12,
+  },
+  error: {
+    borderRadius: 12,
+    backgroundColor: '#fcebea',
+    padding: 12,
+  },
+  errorText: {
+    color: '#a8322b',
+    fontSize: 13,
+    lineHeight: 19,
   },
   group: {
     gap: 10,

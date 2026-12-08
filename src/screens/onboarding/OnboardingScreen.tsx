@@ -16,34 +16,43 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import type {
   ApplianceId,
   CleaningNeed,
+  CleaningScheduleMode,
   CleaningTask,
   CustomAppliance,
   CustomFrequencyRule,
   CustomRoom,
+  Frequency,
   HomeProfile,
   HouseholdSize,
   PetType,
   RoomId,
-  TimeBudget,
+  TaskClass,
+  TaskUserOverrideField,
 } from "@/types";
 
 import {
   APPLIANCE_OPTIONS,
+  CLEANING_SCHEDULE_OPTIONS,
   HOUSEHOLD_OPTIONS,
   PET_OPTIONS,
   SPECIAL_NEED_OPTIONS,
-  TIME_BUDGET_OPTIONS,
 } from "@/data/home";
 import { ROOMS } from "@/data/rooms";
 import { useAppStore } from "@/store/AppStoreContext";
-import { todayISO, formatShortDate } from "@/lib/dates";
+import { todayISO, formatShortDate, formatWeekdayName } from "@/lib/dates";
 import { createId } from "@/lib/ids";
 import {
   buildSuggestedTasks,
   estimateWeeklyPlanLoad,
-  fitRoutineTasksToCapacity,
-  generateEditedPlan,
+  frequencyDescription,
+  getManualOverloadChanges,
+  generatePlanProposal,
   getTaskPreviewGroup,
+  hasManualOverTargetLoad,
+  hasUserLoadChanges,
+  loadConflictMessage,
+  SCHEDULE_MODE_MISMATCH_MESSAGE,
+  taskScheduleConflictsWithSurvey,
 } from "@/lib/schedule";
 import { useNavigation } from "@/store/NavigationContext";
 import { useHousehold } from "@/auth/HouseholdContext";
@@ -116,15 +125,6 @@ function getPlural(
   }
 
   return genitive;
-}
-
-function sameTaskFrequency(left: CleaningTask, right: CleaningTask): boolean {
-  return (
-    left.frequency === right.frequency &&
-    left.customDays === right.customDays &&
-    JSON.stringify(left.customRule ?? null) ===
-      JSON.stringify(right.customRule ?? null)
-  );
 }
 
 function getCustomFrequencyLabel(rule: CustomFrequencyRule): string {
@@ -263,6 +263,15 @@ export function OnboardingScreen() {
 
     return {
       ...home,
+      scheduleMode:
+        home.scheduleMode ??
+        (home.timeBudget === "few-days"
+          ? "three-days"
+          : home.timeBudget === "one-day"
+            ? "weekly"
+            : home.timeBudget
+              ? "daily"
+              : null),
       places,
       pets: Array.isArray(home.pets) ? home.pets : [],
       specialNeeds: Array.isArray(home.specialNeeds) ? home.specialNeeds : [],
@@ -301,6 +310,10 @@ export function OnboardingScreen() {
 
   const [customTitle, setCustomTitle] = useState("");
   const [addingToRoom, setAddingToRoom] = useState<RoomId | null>(null);
+  const [customTaskFrequency, setCustomTaskFrequency] = useState<string | null>(null);
+  const [customTaskInterval, setCustomTaskInterval] = useState("");
+  const [customTaskMinutes, setCustomTaskMinutes] = useState("");
+  const [customTaskClass, setCustomTaskClass] = useState<TaskClass | null>(null);
   const [customRoomName, setCustomRoomName] = useState("");
   const [customApplianceName, setCustomApplianceName] = useState("");
   const [saving, setSaving] = useState(false);
@@ -326,7 +339,19 @@ export function OnboardingScreen() {
     () => [...suggestedTasks, ...customTasks],
     [suggestedTasks, customTasks],
   );
-  const planLoad = estimateWeeklyPlanLoad(previewTasks, draft, today);
+  const planProposal = useMemo(
+    () => generatePlanProposal(previewTasks, draft, today),
+    [previewTasks, draft, today],
+  );
+  const planLoad = planProposal.load;
+  const baselineProposal = useMemo(() => {
+    const baselineHome = { ...draft, taskOverrides: {} };
+    return generatePlanProposal(
+      buildSuggestedTasks(baselineHome, today, excluded),
+      baselineHome,
+      today,
+    );
+  }, [draft, today, excluded]);
 
   const selectableRooms = useMemo(
     () => [
@@ -398,6 +423,25 @@ export function OnboardingScreen() {
   const toggleSpecialNeed = (id: CleaningNeed) =>
     toggleList("specialNeeds", id);
 
+  const toggleCleaningDay = (day: number) => {
+    setDraft((current) => {
+      const currentDays = current.cleaningDays ?? [];
+      const nextDays =
+        current.scheduleMode === "weekly"
+          ? [day]
+          : currentDays.includes(day)
+            ? currentDays.filter((item) => item !== day)
+            : [...currentDays, day];
+      if (nextDays.length === 0) return current;
+      return {
+        ...current,
+        cleaningDays: nextDays,
+        weekdays: nextDays.some((item) => item >= 1 && item <= 5),
+        weekends: nextDays.some((item) => item === 0 || item === 6),
+      };
+    });
+  };
+
   const addCustomRoom = () => {
     const name = customRoomName.trim();
 
@@ -447,6 +491,14 @@ export function OnboardingScreen() {
     setCustomApplianceName("");
   };
 
+  const resetCustomTaskForm = () => {
+    setCustomTitle("");
+    setCustomTaskFrequency(null);
+    setCustomTaskInterval("");
+    setCustomTaskMinutes("");
+    setCustomTaskClass(null);
+  };
+
   const removeCustomAppliance = (applianceId: string) => {
     setDraft((current) => ({
       ...current,
@@ -476,12 +528,44 @@ export function OnboardingScreen() {
     (step === 0 && draft.household !== null) ||
     (step === 1 && draft.smallChildren !== null) ||
     (step === 2 && draft.places.length > 0) ||
-    (step === 3 && draft.timeBudget !== null);
+    (step === 3 && draft.scheduleMode != null);
 
   const addCustom = (roomId: RoomId) => {
     const title = customTitle.trim();
 
-    if (!title) return;
+    const minutes = Number(customTaskMinutes);
+    if (
+      !title ||
+      !customTaskFrequency ||
+      !customTaskClass ||
+      !Number.isInteger(minutes) ||
+      minutes < 1 ||
+      minutes > 240
+    ) {
+      return;
+    }
+
+    let frequency: Frequency;
+    let customDays: number | null = null;
+    if (customTaskFrequency === "2days" || customTaskFrequency === "3days") {
+      frequency = "custom";
+      customDays = customTaskFrequency === "2days" ? 2 : 3;
+    } else if (customTaskFrequency === "custom") {
+      const interval = Number(customTaskInterval);
+      if (!Number.isInteger(interval) || interval < 1 || interval > 365) return;
+      frequency = "custom";
+      customDays = interval;
+    } else if (
+      customTaskFrequency === "daily" ||
+      customTaskFrequency === "weekly" ||
+      customTaskFrequency === "biweekly" ||
+      customTaskFrequency === "monthly" ||
+      customTaskFrequency === "quarterly"
+    ) {
+      frequency = customTaskFrequency;
+    } else {
+      return;
+    }
 
     setCustomTasks((current) => [
       ...current,
@@ -489,20 +573,21 @@ export function OnboardingScreen() {
         id: createId(),
         roomId,
         title,
-        frequency: "weekly",
-        customDays: null,
+        frequency,
+        customDays,
         dueDate: today,
         lastDoneDate: null,
         previousDueDate: null,
-        minutes: 15,
+        minutes,
         enabled: true,
         libraryId: null,
         scheduleNote: null,
+        taskClass: customTaskClass,
         source: "plan",
       },
     ]);
 
-    setCustomTitle("");
+    resetCustomTaskForm();
     setAddingToRoom(null);
   };
 
@@ -518,6 +603,36 @@ export function OnboardingScreen() {
         task.id === taskId ? { ...task, ...changes } : task,
       ),
     );
+
+    const trackedFields: TaskUserOverrideField[] = [
+      "title",
+      "roomId",
+      "frequency",
+      "customDays",
+      "customRule",
+      "dueDate",
+      "taskClass",
+      "minutes",
+      "enabled",
+      "scheduleNote",
+    ];
+    const changedFields = trackedFields.filter(
+      (field) => field in changes,
+    );
+    if (changedFields.length > 0) {
+      setDraft((current) => ({
+        ...current,
+        taskOverrides: {
+          ...(current.taskOverrides ?? {}),
+          [taskId]: [
+            ...new Set([
+              ...(current.taskOverrides?.[taskId] ?? []),
+                ...changedFields,
+            ]),
+          ],
+        },
+      }));
+    }
   };
 
   const openCustomFrequency = (task: CleaningTask) => {
@@ -610,28 +725,36 @@ export function OnboardingScreen() {
   };
 
   const handleGeneratePlan = () => {
-    const fittedTasks = fitRoutineTasksToCapacity(previewTasks, draft, today);
-    setSuggestedTasks((current) =>
-      current.map((task) => {
-        const fitted = fittedTasks.find((item) => item.id === task.id);
-        return fitted ?? task;
-      }),
+    const savedTaskIds = new Set<string>(
+      isEditingPlan ? customTasks.map((task) => task.id) : [],
     );
-    setCustomTasks((current) =>
-      current.map((task) => {
-        const fitted = fittedTasks.find((item) => item.id === task.id);
-        return fitted ?? task;
-      }),
+    if (isEditingPlan) {
+      for (const existing of state.tasks) {
+        const overrides = state.home.taskOverrides?.[existing.id] ?? [];
+        const hasScheduleOverride = overrides.some((field) =>
+          ["frequency", "customDays", "customRule", "dueDate"].includes(field),
+        );
+        if (hasScheduleOverride || existing.source === "user" || !existing.libraryId) {
+          savedTaskIds.add(existing.id);
+        }
+      }
+    }
+    const proposal = generatePlanProposal(
+      previewTasks,
+      draft,
+      today,
+      savedTaskIds,
     );
-    const generated = generateEditedPlan(fittedTasks, draft, today);
 
-    setPlannedTasks(generated);
+    setPlannedTasks(proposal.tasks);
     setGenerationMessage(0);
     setStep(5);
   };
 
   const handleAcceptPlan = async () => {
     if (saving) return;
+    const load = estimateWeeklyPlanLoad(plannedTasks, draft, today);
+    if (!load.feasible) return;
 
     setSaving(true);
     setSaveError("");
@@ -664,12 +787,6 @@ export function OnboardingScreen() {
       );
 
       const freshSuggestions = buildSuggestedTasks(draft, today, allExcluded);
-      const previousDefaults = new Map(
-        buildSuggestedTasks(state.home, today, allExcluded).map((task) => [
-          task.libraryId!,
-          task,
-        ]),
-      );
 
       setSuggestedTasks((current) => {
         const currentByLibraryId = new Map(
@@ -683,145 +800,127 @@ export function OnboardingScreen() {
 
           if (!existing) return suggestion;
 
-          const previousDefault = previousDefaults.get(suggestion.libraryId!);
-          const frequencyUnchanged =
-            previousDefault !== undefined &&
-            sameTaskFrequency(existing, previousDefault);
+          const overrides = new Set(
+            draft.taskOverrides?.[existing.id] ?? [],
+          );
 
           return {
             ...suggestion,
-            ...existing,
-            title:
-              previousDefault && existing.title === previousDefault.title
-                ? suggestion.title
-                : existing.title,
-            frequency: frequencyUnchanged
-              ? suggestion.frequency
-              : existing.frequency,
-            customDays: frequencyUnchanged
-              ? suggestion.customDays
-              : existing.customDays,
-            customRule: frequencyUnchanged
-              ? suggestion.customRule
-              : existing.customRule,
-            scheduleNote:
-              previousDefault &&
-              existing.scheduleNote === previousDefault.scheduleNote
-                ? suggestion.scheduleNote
-                : existing.scheduleNote,
-            roomId: suggestion.roomId,
+            id: existing.id,
+            source: existing.source,
+            title: overrides.has("title") ? existing.title : suggestion.title,
+            roomId: overrides.has("roomId") ? existing.roomId : suggestion.roomId,
+            frequency: overrides.has("frequency")
+              ? existing.frequency
+              : suggestion.frequency,
+            customDays: overrides.has("customDays")
+              ? existing.customDays
+              : suggestion.customDays,
+            customRule: overrides.has("customRule")
+              ? existing.customRule
+              : suggestion.customRule,
+            dueDate: overrides.has("dueDate")
+              ? existing.dueDate
+              : suggestion.dueDate,
+            minutes: overrides.has("minutes")
+              ? existing.minutes
+              : suggestion.minutes,
+            enabled: overrides.has("enabled")
+              ? existing.enabled
+              : suggestion.enabled,
+            scheduleNote: overrides.has("scheduleNote")
+              ? existing.scheduleNote
+              : suggestion.scheduleNote,
+            taskClass: overrides.has("taskClass")
+              ? existing.taskClass
+              : suggestion.taskClass,
+            lastDoneDate: existing.lastDoneDate,
+            previousDueDate: existing.previousDueDate,
+            assignedTo: existing.assignedTo,
+            generationInfo: suggestion.generationInfo,
           };
         });
       });
 
-      const applianceRoom =
-        draft.places.find((id) => id === "utility") ??
-        draft.places[0] ??
-        "other";
-
-      const activeApplianceTasks = (draft.customAppliances ?? []).map(
-        (appliance): CleaningTask => ({
-          id: `custom-appliance-${appliance.id}`,
-          roomId: applianceRoom,
-          title: `Czyszczenie: ${appliance.name}`,
-          frequency: "quarterly",
-          customDays: null,
-          dueDate: today,
-          lastDoneDate: null,
-          previousDueDate: null,
-          minutes: 15,
-          enabled: true,
-          libraryId: null,
-          scheduleNote:
-            "Przykładowa częstotliwość. Dostosuj ją do instrukcji producenta urządzenia.",
-          source: "plan",
-        }),
-      );
-
-      const activeIds = new Set(activeApplianceTasks.map((task) => task.id));
-
-      const removedIds = new Set(removedTasks.map((task) => task.id));
-
-      setCustomTasks((current) => {
-        const existingIds = new Set(current.map((task) => task.id));
-
-        const retained = current
-          .filter(
-            (task) =>
-              !task.id.startsWith("custom-appliance-") ||
-              activeIds.has(task.id),
-          )
-          .map((task) =>
-            task.id.startsWith("custom-appliance-")
-              ? { ...task, roomId: applianceRoom }
-              : task,
-          );
-
-        const missing = activeApplianceTasks.filter(
-          (task) => !existingIds.has(task.id) && !removedIds.has(task.id),
-        );
-
-        return [...retained, ...missing];
-      });
     }
 
     setStep((current) => current + 1);
   };
 
-  const renderTaskCard = (task: CleaningTask) => (
-    <View key={task.id} style={styles.taskCard}>
-      <View style={styles.taskTitleRow}>
-        <AppTextInput
-          value={task.title}
-          onChangeText={(value) => updateTask(task.id, { title: value })}
-          accessibilityLabel="Nazwa czynności"
-          style={styles.taskTitleInput}
-          placeholder="Nazwa czynności"
-        />
+  const renderTaskCard = (task: CleaningTask) => {
+    const scheduledTask =
+      planProposal.tasks.find((plannedTask) => plannedTask.id === task.id) ??
+      task;
+    const scheduleMismatch = taskScheduleConflictsWithSurvey(
+      scheduledTask,
+      draft,
+    );
 
-        <Pressable onPress={() => removeTask(task)} style={styles.removeButton}>
-          <AppText style={styles.removeButtonText}>Usuń</AppText>
-        </Pressable>
-      </View>
+    return (
+      <View key={task.id} style={styles.taskCard}>
+        <View style={styles.taskTitleRow}>
+          <AppTextInput
+            value={task.title}
+            onChangeText={(value) => updateTask(task.id, { title: value })}
+            accessibilityLabel="Nazwa czynności"
+            style={styles.taskTitleInput}
+            placeholder="Nazwa czynności"
+          />
 
-      <FieldLabel>Jak często?</FieldLabel>
+          <Pressable
+            onPress={() => removeTask(task)}
+            style={styles.removeButton}
+          >
+            <AppText style={styles.removeButtonText}>Usuń</AppText>
+          </Pressable>
+        </View>
 
-      <View style={styles.frequencyList}>
-        {FREQUENCY_OPTIONS.map((option) => {
-          const selected =
-            getFrequencyValue(task) === option.value ||
-            (option.value === "custom" &&
-              task.frequency === "custom" &&
-              task.customRule !== null &&
-              task.customRule !== undefined);
+        <FieldLabel>Jak często w tym planie?</FieldLabel>
 
-          return (
-            <Pressable
-              key={option.value}
-              onPress={() => changeFrequency(task, option.value)}
-              style={[
-                styles.frequencyOption,
-                selected && styles.frequencyOptionSelected,
-              ]}
-            >
-              <AppText
+        <View style={styles.frequencyList}>
+          {FREQUENCY_OPTIONS.map((option) => {
+            const selected =
+              getFrequencyValue(scheduledTask) === option.value ||
+              (option.value === "custom" &&
+                scheduledTask.frequency === "custom" &&
+                scheduledTask.customRule !== null &&
+                scheduledTask.customRule !== undefined);
+
+            return (
+              <Pressable
+                key={option.value}
+                onPress={() => changeFrequency(task, option.value)}
                 style={[
-                  styles.frequencyText,
-                  selected && styles.frequencyTextSelected,
+                  styles.frequencyOption,
+                  selected && styles.frequencyOptionSelected,
                 ]}
               >
-                {option.value === "custom" &&
-                task.frequency === "custom" &&
-                task.customRule
-                  ? getCustomFrequencyLabel(task.customRule)
-                  : option.label}
-              </AppText>
-            </Pressable>
-          );
-        })}
+                <AppText
+                  style={[
+                    styles.frequencyText,
+                    selected && styles.frequencyTextSelected,
+                  ]}
+                >
+                  {option.value === "custom" &&
+                  scheduledTask.frequency === "custom" &&
+                  scheduledTask.customRule
+                    ? getCustomFrequencyLabel(scheduledTask.customRule)
+                    : option.label}
+                </AppText>
+              </Pressable>
+            );
+          })}
+        </View>
+        {scheduleMismatch ? (
+          <View style={styles.scheduleMismatch} accessibilityRole="alert">
+            <AppText style={styles.scheduleMismatchText}>
+              {SCHEDULE_MODE_MISMATCH_MESSAGE}
+            </AppText>
+          </View>
+        ) : null}
       </View>
-    </View>
-  );
+    );
+  };
 
   const renderSectionTitle = (title: string) => (
     <AppText style={styles.sectionTitle}>{title}</AppText>
@@ -836,40 +935,97 @@ export function OnboardingScreen() {
 
   const renderPlanLoadSummary = (
     load: ReturnType<typeof estimateWeeklyPlanLoad>,
-  ) => (
+    tasks: CleaningTask[],
+  ) => {
+    const manualOverload =
+      hasUserLoadChanges(tasks, draft) &&
+      hasManualOverTargetLoad(load, baselineProposal.load);
+    const manualOverloadChanges = manualOverload
+      ? getManualOverloadChanges(
+          tasks,
+          draft,
+          baselineProposal.tasks,
+          load,
+          baselineProposal.load,
+        )
+      : [];
+
+    return (
     <View
       style={[
         styles.planLoad,
-        load.excessMinutes > 0
-          ? styles.planLoadWarning
-          : styles.planLoadWithinLimit,
+        load.feasible ? styles.planLoadWithinLimit : styles.planLoadOverLimit,
       ]}
     >
       <AppText style={styles.planLoadTitle}>
-        Szacowane obciążenie tygodniowe
+        Szacowany czas regularnych czynności
       </AppText>
       <AppText style={styles.planLoadText}>
-        Zadania: {load.estimatedMinutes} min · dostępny czas:{" "}
-        {load.availableMinutes} min
+        Łącznie w tygodniu: {load.estimatedMinutes} min
       </AppText>
-      {load.periodicMinutes > 0 ? (
+      {load.sessionTarget ? (
         <AppText style={styles.planLoadText}>
-          Dodatkowo zadania okresowe: {load.periodicMinutes} min.
-        </AppText>
-      ) : null}
-      {load.excessMinutes > 0 ? (
-        <AppText style={styles.planLoadWarningText}>
-          To przekracza wybrany czas o około {load.excessMinutes} min
-          tygodniowo. Zmień częstotliwości lub usuń mniej pilne czynności — plan
-          nie będzie ich po cichu pomijał.
+          Orientacyjny czas jednej sesji: {load.sessionTarget.minMinutes}–{load.sessionTarget.maxMinutes} min
         </AppText>
       ) : (
         <AppText style={styles.planLoadText}>
-          Szacunek mieści się w wybranym czasie.
+          Jedna sesja w wybranym dniu, bez sztywnego limitu czasu.
         </AppText>
       )}
+      {!load.feasible ? (
+        <View accessibilityRole="alert">
+          <AppText style={styles.planLoadError}>
+            Popraw te kwestie, aby zaakceptować plan:
+          </AppText>
+          {load.conflicts.map((conflict) => (
+            <AppText key={`${conflict.reason}-${conflict.date}-${conflict.taskIds.join("-")}`} style={styles.planLoadError}>
+              {loadConflictMessage(conflict, tasks)}
+            </AppText>
+          ))}
+        </View>
+      ) : manualOverload ? (
+        <View accessibilityRole="alert">
+          <AppText style={styles.planLoadError}>
+            Trochę obciążyłeś planowany harmonogram! Możesz zmienić czynności i/lub częstotliwość lub zaakceptować obecny plan.
+          </AppText>
+          <AppText style={styles.planLoadError}>
+            Zmiany zwiększające obciążenie:
+          </AppText>
+          {manualOverloadChanges.length > 0 ? (
+            manualOverloadChanges.map((change) => (
+              <View key={change.taskId}>
+                <AppText style={styles.planLoadError}>
+                  {change.title}: {change.details.join("; ")}
+                </AppText>
+                <AppText style={styles.planLoadError}>
+                  Sesje:{" "}
+                  {change.sessions
+                    .map(
+                      (session) =>
+                        `${formatWeekdayName(session.date)} ${formatShortDate(session.date)} (${session.baselineMinutes} → ${session.currentMinutes} min)`,
+                    )
+                    .join("; ")}
+                </AppText>
+              </View>
+            ))
+          ) : (
+            <AppText style={styles.planLoadError}>
+              Sprawdź częstotliwość i czas czynności w sesjach przekraczających zakres.
+            </AppText>
+          )}
+        </View>
+      ) : load.aboveTargetSessions.length > 0 ? (
+        <AppText style={styles.planLoadText}>
+          Wymagane czynności przekraczają orientacyjny zakres. Nie usunięto zadań ani nie zmieniono ich częstotliwości.
+        </AppText>
+      ) : load.belowTargetSessions.length > 0 ? (
+        <AppText style={styles.planLoadText}>
+          Nie dodano czynności tylko po to, aby wypełnić orientacyjny czas.
+        </AppText>
+      ) : null}
     </View>
-  );
+    );
+  };
 
   const renderStepContent = () => {
     if (step === 0) {
@@ -929,7 +1085,7 @@ export function OnboardingScreen() {
 
           <AppText style={styles.inputHint}>
             Koty i psy najbardziej zwiększają potrzebę sprzątania (i zostawiają
-            sierść!).
+            sierść!)
           </AppText>
           <View style={styles.twoColumns}>
             {PET_OPTIONS.map((pet) => (
@@ -990,7 +1146,7 @@ export function OnboardingScreen() {
         <View>
           {renderHeading(
             "Jak wygląda Twój dom?",
-            "Zaznacz pomieszczenia i sprzęty, które naprawdę masz. Później możesz zmienić ten wybór, dodać własne pomieszczenia lub usunąć niepotrzebne.",
+            "Zaznacz pomieszczenia i sprzęty, które masz lub dodaj własne.",
           )}
 
           {renderSectionTitle("Pomieszczenia")}
@@ -1071,24 +1227,72 @@ export function OnboardingScreen() {
     }
 
     if (step === 3) {
+      const selectSchedule = (mode: CleaningScheduleMode) => {
+        const cleaningDays =
+          mode === "daily" ? [1, 2, 3, 4, 5, 6, 0] :
+            mode === "three-days" ? [1, 3, 5] : [6];
+        patch({
+          scheduleMode: mode,
+          timeBudget:
+            mode === "daily"
+              ? "m20"
+              : mode === "three-days"
+                ? "few-days"
+                : "one-day",
+          cleaningDays,
+          weekdays: cleaningDays.some((day) => day >= 1 && day <= 5),
+          weekends: cleaningDays.some((day) => day === 0 || day === 6),
+        });
+      };
+
       return (
         <View>
           {renderHeading(
-            "Ile czasu możesz przeznaczyć?",
-            "Chodzi o realną dostępność, nie o idealny grafik. Plan zmieści się w tym czasie.",
+            "Kiedy chcesz sprzątać?",
+            "Ten wybór dotyczy regularnych czynności. Czynności okresowe żyją własnym życiem!",
           )}
 
           <View style={styles.options}>
-            {TIME_BUDGET_OPTIONS.map((option) => (
+            {CLEANING_SCHEDULE_OPTIONS.map((option) => (
               <ChoiceButton
                 key={option.id}
-                selected={draft.timeBudget === option.id}
+                selected={draft.scheduleMode === option.id}
                 label={option.label}
                 detail={option.detail}
-                onPress={() => patch({ timeBudget: option.id as TimeBudget })}
+                onPress={() => selectSchedule(option.id)}
               />
             ))}
           </View>
+
+          {draft.scheduleMode === "three-days" ? (
+            <View style={styles.daySelection}>
+              <FieldLabel>Wybierz dni sesji (domyślnie poniedziałek, środa i piątek)</FieldLabel>
+              <View style={styles.options}>
+                {WEEKDAYS.map((day) => (
+                  <ChoiceButton
+                    key={day.id}
+                    selected={(draft.cleaningDays ?? []).includes(day.id)}
+                    label={day.label}
+                    onPress={() => toggleCleaningDay(day.id)}
+                  />
+                ))}
+              </View>
+            </View>
+          ) : draft.scheduleMode === "weekly" ? (
+            <View style={styles.daySelection}>
+              <FieldLabel>Wybierz dzień jednej sesji (domyślnie sobota)</FieldLabel>
+              <View style={styles.options}>
+                {WEEKDAYS.map((day) => (
+                  <ChoiceButton
+                    key={day.id}
+                    selected={(draft.cleaningDays ?? []).includes(day.id)}
+                    label={day.label}
+                    onPress={() => toggleCleaningDay(day.id)}
+                  />
+                ))}
+              </View>
+            </View>
+          ) : null}
         </View>
       );
     }
@@ -1098,10 +1302,10 @@ export function OnboardingScreen() {
         <View>
           {renderHeading(
             "Jakie czynności uwzględnić w planie?",
-            "Przygotowałam listę na podstawie informacji o Twoim domu. Sprawdź propozycje, zmień nazwy lub częstotliwość i usuń czynności, których nie potrzebujesz.",
+            "Tak wstępnie prezentuje się Twój harmonogram. Przygotowałem listę czynności na podstawie informacji o Twoim domu. Sprawdź propozycje, zmień nazwy lub częstotliwość i usuń czynności, których nie potrzebujesz.",
           )}
 
-          {renderPlanLoadSummary(planLoad)}
+          {renderPlanLoadSummary(planLoad, planProposal.tasks)}
 
           <View style={styles.taskGroups}>
             {roomGroups.map((room) => (
@@ -1111,7 +1315,7 @@ export function OnboardingScreen() {
                   <ActionButton
                     label="+ Dodaj czynność"
                     onPress={() => {
-                      setCustomTitle("");
+                      resetCustomTaskForm();
                       setAddingToRoom(room.id);
                     }}
                     secondary
@@ -1209,7 +1413,7 @@ export function OnboardingScreen() {
             {generationMessage === 0 &&
               "Analizujemy wybrane czynności i częstotliwość sprzątania…"}
             {generationMessage === 1 &&
-              "Dopasowujemy zadania do dostępnego czasu…"}
+                "Dopasowujemy zadania do orientacyjnego czasu sesji…"}
             {generationMessage === 2 &&
               "Układamy harmonogram według Twoich preferencji…"}
           </AppText>
@@ -1245,7 +1449,7 @@ export function OnboardingScreen() {
         },
         {
           id: "periodic",
-          label: "Okresowe",
+          label: "Czynności okresowe",
           color: "#fff1d9",
           textColor: "#875b16",
         },
@@ -1255,11 +1459,12 @@ export function OnboardingScreen() {
         <View>
           {renderHeading(
             "Twój plan sprzątania",
-            "Tak może wyglądać Twój harmonogram. Sprawdź podział czynności. Jeśli chcesz coś zmienić, wróć do listy i wygeneruj plan ponownie.",
+            "Możesz zaakceptować propozycję, wrócić do listy i edytować ją teraz albo zmienić dni i ustawienia zadań później w harmonogramie.",
           )}
 
           {renderPlanLoadSummary(
             estimateWeeklyPlanLoad(plannedTasks, draft, today),
+            plannedTasks,
           )}
 
           {groups.map((group) => {
@@ -1302,9 +1507,13 @@ export function OnboardingScreen() {
                           {task.title}
                         </AppText>
                         <AppText style={styles.previewTaskMeta}>
-                          {getRoomName(task.roomId)} ·{" "}
-                          {formatShortDate(task.dueDate)}
+                          {frequencyDescription(task)} · {task.minutes} min
                         </AppText>
+                        {group.id === "periodic" ? (
+                          <AppText style={styles.previewTaskMeta}>
+                            Najbliższy termin: {formatShortDate(task.dueDate)}
+                          </AppText>
+                        ) : null}
                       </View>
                     ))}
                   </View>
@@ -1319,6 +1528,19 @@ export function OnboardingScreen() {
               dodaj przynajmniej jedną.
             </AppText>
           ) : null}
+              {(draft.customAppliances ?? []).length > 0 ? (
+                <View style={styles.customApplianceNotice}>
+                  <AppText style={styles.groupTitle}>Własne urządzenia</AppText>
+                  <AppText style={styles.planLoadText}>
+                    Nie znaleziono dla nich zadań w katalogu. Nie przypisujemy automatycznie częstotliwości ani czasu. Dodaj własną czynność i podaj jej ustawienia.
+                  </AppText>
+                  {(draft.customAppliances ?? []).map((appliance) => (
+                    <AppText key={appliance.id} style={styles.planLoadText}>
+                      {appliance.name}
+                    </AppText>
+                  ))}
+                </View>
+              ) : null}
         </View>
       );
     }
@@ -1662,7 +1884,7 @@ export function OnboardingScreen() {
       animationType="fade"
       onRequestClose={() => {
         setAddingToRoom(null);
-        setCustomTitle("");
+        resetCustomTaskForm();
       }}
     >
       <KeyboardAvoidingView
@@ -1675,7 +1897,7 @@ export function OnboardingScreen() {
             <Pressable
               onPress={() => {
                 setAddingToRoom(null);
-                setCustomTitle("");
+                resetCustomTaskForm();
               }}
               style={styles.modalClose}
             >
@@ -1704,18 +1926,76 @@ export function OnboardingScreen() {
             }}
           />
 
+          <FieldLabel>Rodzaj czynności</FieldLabel>
+          <View style={styles.options}>
+            {([
+              ["regular", "Regularna"],
+              ["periodic", "Okresowa"],
+            ] as const).map(([value, label]) => (
+              <ChoiceButton
+                key={value}
+                selected={customTaskClass === value}
+                label={label}
+                onPress={() => setCustomTaskClass(value)}
+              />
+            ))}
+          </View>
+
+          <FieldLabel>Jak często?</FieldLabel>
+          <View style={styles.options}>
+            {FREQUENCY_OPTIONS.map((option) => (
+              <ChoiceButton
+                key={option.value}
+                selected={customTaskFrequency === option.value}
+                label={option.label}
+                onPress={() => setCustomTaskFrequency(option.value)}
+              />
+            ))}
+          </View>
+          {customTaskFrequency === "custom" ? (
+            <View>
+              <FieldLabel>Odstęp w dniach (1–365)</FieldLabel>
+              <AppTextInput
+                value={customTaskInterval}
+                onChangeText={setCustomTaskInterval}
+                keyboardType="number-pad"
+                maxLength={3}
+                placeholder="Podaj odstęp"
+                placeholderTextColor="#99958c"
+                style={styles.textInput}
+              />
+            </View>
+          ) : null}
+
+          <FieldLabel>Szacowany czas (minuty)</FieldLabel>
+          <AppTextInput
+            value={customTaskMinutes}
+            onChangeText={setCustomTaskMinutes}
+            keyboardType="number-pad"
+            maxLength={3}
+            placeholder="Podaj czas"
+            placeholderTextColor="#99958c"
+            style={styles.textInput}
+          />
+
           <View style={styles.modalActions}>
             <ActionButton
               label="Anuluj"
               onPress={() => {
                 setAddingToRoom(null);
-                setCustomTitle("");
+                resetCustomTaskForm();
               }}
               secondary
             />
             <ActionButton
               label="Dodaj"
-              disabled={!customTitle.trim()}
+              disabled={
+                !customTitle.trim() ||
+                !customTaskClass ||
+                !customTaskFrequency ||
+                !customTaskMinutes ||
+                (customTaskFrequency === "custom" && !customTaskInterval)
+              }
               onPress={() => {
                 if (addingToRoom) addCustom(addingToRoom);
               }}
@@ -1798,9 +2078,9 @@ export function OnboardingScreen() {
               ) : step === 6 ? (
                 <View style={styles.footerPrimary}>
                   <ActionButton
-                    label={saving ? "Zapisywanie…" : "Zatwierdź plan"}
+                    label={saving ? "Zapisywanie…" : "Akceptuj propozycję"}
                     onPress={handleAcceptPlan}
-                    disabled={saving}
+                    disabled={saving || !estimateWeeklyPlanLoad(plannedTasks, draft, today).feasible}
                   />
                 </View>
               ) : null}
@@ -2028,11 +2308,29 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     gap: 5,
   },
-  planLoadWarning: {
-    backgroundColor: "#fff1d9",
-  },
   planLoadWithinLimit: {
     backgroundColor: "#edf4e8",
+  },
+  planLoadOverLimit: {
+    backgroundColor: "#fcebea",
+  },
+  planLoadError: {
+    marginTop: 4,
+    color: "#a8322b",
+    fontSize: 12,
+    lineHeight: 18,
+    fontFamily: "Sen",
+  },
+  daySelection: {
+    marginTop: 18,
+    gap: 8,
+  },
+  customApplianceNotice: {
+    marginTop: 20,
+    gap: 6,
+    borderRadius: 16,
+    backgroundColor: "#fff1d9",
+    padding: 15,
   },
   planLoadTitle: {
     color: "#4e4d4d",
@@ -2044,12 +2342,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     lineHeight: 19,
     fontFamily: "Sen",
-  },
-  planLoadWarningText: {
-    color: "#875b16",
-    fontSize: 13,
-    lineHeight: 19,
-    fontFamily: "SenBold",
   },
   groupHeader: {
     flexDirection: "row",
@@ -2109,6 +2401,16 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     flexWrap: "wrap",
     gap: 7,
+  },
+  scheduleMismatch: {
+    borderRadius: 12,
+    backgroundColor: "#fff1d9",
+    padding: 10,
+  },
+  scheduleMismatchText: {
+    color: "#875b16",
+    fontSize: 12,
+    lineHeight: 18,
   },
   frequencyOption: {
     borderWidth: 1,

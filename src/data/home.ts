@@ -1,5 +1,6 @@
 import type {
   ApplianceId,
+  CleaningScheduleMode,
   CleaningNeed,
   DayPart,
   HomeProfile,
@@ -47,18 +48,36 @@ export const SPECIAL_NEED_OPTIONS: LabeledOption<CleaningNeed>[] = [
 export const TIME_BUDGET_OPTIONS: LabeledOption<TimeBudget>[] = [
   {
     id: "m10",
-    label: "10–15 minut dziennie",
-    detail: "Codziennie, ale krótko",
+    label: "Codziennie, ale krótko",
+    detail: "Orientacyjnie 15–30 minut dziennie.",
   },
   {
     id: "few-days",
-    label: " kilka razy w tygodniu",
-    detail: "Więcej czasu na sprzątanie w wybrane dni",
+    label: "Kilka razy w tygodniu",
+    detail: "Orientacyjnie 45–65 minut na sesję.",
   },
   {
     id: "one-day",
     label: "Kilka godzin w jeden dzień",
-    detail: "Zrób wszystko podczas jednego dnia porządków",
+    detail: "Jedna sesja w wybranym dniu, bez sztywnego limitu.",
+  },
+];
+
+export const CLEANING_SCHEDULE_OPTIONS: LabeledOption<CleaningScheduleMode>[] = [
+  {
+    id: "daily",
+    label: "Codziennie, ale krótko",
+    detail: "Lubisz trzymać rękę na pulsie? Sprzątaj codziennie i nie pozwól, żeby bałagan przejął dowodzenie.",
+  },
+  {
+    id: "three-days",
+    label: "Kilka razy w tygodniu",
+    detail: "Złap rytm i trzymaj się planu!",
+  },
+  {
+    id: "weekly",
+    label: "Kilka godzin w jeden dzień",
+    detail: "Wolisz załatwić temat raz, a konkretnie? Jeden dzień, kilka godzin i masz święty spokój. Przynajmniej do następnego tygodnia...",
   },
 ];
 
@@ -106,6 +125,7 @@ export function emptyHome(): HomeProfile {
     places: [],
     appliances: [],
     timeBudget: null,
+    scheduleMode: null,
     weekdays: false,
     weekends: false,
     cleaningDays: [],
@@ -114,6 +134,7 @@ export function emptyHome(): HomeProfile {
     onboardingComplete: false,
     customRooms: [],
     customAppliances: [],
+    taskClasses: {},
   };
 }
 
@@ -125,9 +146,12 @@ export function householdLabel(id: HouseholdSize | null): string {
 }
 
 export function timeBudgetLabel(id: TimeBudget | null): string {
+  if (id === "m20" || id === "flexible") {
+    return TIME_BUDGET_OPTIONS[0].label;
+  }
   return (
     TIME_BUDGET_OPTIONS.find((option) => option.id === id)?.label ??
-    "Czas do ustalenia"
+    "Sposób sprzątania do ustalenia"
   );
 }
 

@@ -72,8 +72,7 @@ export function WeekBoard({
         const routineMinutes = dayTasks
           .filter((task) => getTaskPreviewGroup(task) !== 'periodic')
           .reduce(
-            (sum, task) =>
-              sum + (doneIds.has(task.id) ? 0 : task.minutes),
+            (sum, task) => sum + task.minutes,
             0,
           );
         const periodicMinutes = dayTasks
@@ -97,7 +96,7 @@ export function WeekBoard({
               </AppText>
 
               <AppText style={styles.headline}>
-                {dayHeadline(kind, routineMinutes, calendar.flexible)}
+                {dayHeadline(kind, routineMinutes)}
               </AppText>
             </View>
 

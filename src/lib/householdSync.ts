@@ -10,6 +10,7 @@ import type {
 import { supabase } from '@/lib/supabase';
 import { todayISO } from '@/lib/dates';
 import { normalizeHomeProfile } from '@/lib/storage';
+import { personalizeLibraryTasks, TASK_LIBRARY } from '@/data/taskLibrary';
 
 interface HouseholdRow {
   id: string;
@@ -83,9 +84,18 @@ export interface HouseholdSnapshot {
   versions: HouseholdSyncVersions;
 }
 
-function mapTask(row: TaskRow): CleaningTask {
+function mapTask(
+  row: TaskRow,
+  generatedInfoByLibraryId: ReadonlyMap<string, CleaningTask['generationInfo']>,
+  priorityByLibraryId: ReadonlyMap<string, number>,
+  taskClasses: HomeProfile['taskClasses'],
+): CleaningTask {
+  const taskId = row.client_id ?? row.id;
+  const libraryTask = row.library_id
+    ? TASK_LIBRARY.find((item) => item.id === row.library_id)
+    : undefined;
   return {
-    id: row.client_id ?? row.id,
+    id: taskId,
     roomId: row.room_id as CleaningTask['roomId'],
     title: row.title,
     frequency: row.frequency as CleaningTask['frequency'],
@@ -99,6 +109,13 @@ function mapTask(row: TaskRow): CleaningTask {
     enabled: row.is_active,
     libraryId: row.library_id,
     scheduleNote: row.schedule_note,
+    taskClass: taskClasses?.[taskId] ?? libraryTask?.taskClass,
+    priority: row.library_id
+      ? priorityByLibraryId.get(row.library_id)
+      : undefined,
+    generationInfo: row.library_id
+      ? generatedInfoByLibraryId.get(row.library_id)
+      : undefined,
     source: row.source,
   };
 }
@@ -216,10 +233,24 @@ export async function loadHouseholdSnapshot(
       household.home_profile?.onboardingComplete,
     ),
   });
+  const personalizedTasks = personalizeLibraryTasks(home);
+  const generatedInfoByLibraryId = new Map(
+    personalizedTasks.map((item) => [item.id, item.generationInfo]),
+  );
+  const priorityByLibraryId = new Map(
+    personalizedTasks.map((item) => [item.id, item.priority]),
+  );
 
   const state: AppState = {
     ...baseState,
-    tasks: activeTaskRows.map(mapTask),
+    tasks: activeTaskRows.map((row) =>
+      mapTask(
+        row,
+        generatedInfoByLibraryId,
+        priorityByLibraryId,
+        home.taskClasses,
+      ),
+    ),
     history: historyRows.map((row) =>
       mapHistory(row, taskIdMap),
     ),

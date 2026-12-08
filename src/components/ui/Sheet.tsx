@@ -17,9 +17,16 @@ interface SheetProps {
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
+  fillHeight?: boolean;
 }
 
-export function Sheet({ title, onClose, children, footer }: SheetProps) {
+export function Sheet({
+  title,
+  onClose,
+  children,
+  footer,
+  fillHeight = false,
+}: SheetProps) {
   return (
     <Modal
       visible
@@ -37,10 +44,10 @@ export function Sheet({ title, onClose, children, footer }: SheetProps) {
         />
 
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
           style={styles.keyboardContainer}
         >
-          <View style={styles.sheet}>
+          <View style={[styles.sheet, fillHeight && styles.fillHeight]}>
             <View style={styles.handle} />
 
             <View style={styles.header}>
@@ -62,7 +69,7 @@ export function Sheet({ title, onClose, children, footer }: SheetProps) {
             </View>
 
             <ScrollView
-              style={styles.scroll}
+              style={[styles.scroll, fillHeight && styles.fillScroll]}
               contentContainerStyle={styles.content}
               keyboardShouldPersistTaps="handled"
               showsVerticalScrollIndicator={false}
@@ -87,6 +94,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(30, 30, 30, 0.42)',
   },
   keyboardContainer: {
+    flex: 1,
     width: '100%',
     justifyContent: 'flex-end',
   },
@@ -97,6 +105,9 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 32,
     overflow: 'hidden',
     paddingBottom: Platform.OS === 'ios' ? 24 : 12,
+  },
+  fillHeight: {
+    height: '88%',
   },
   handle: {
     alignSelf: 'center',
@@ -134,6 +145,10 @@ const styles = StyleSheet.create({
   },
   scroll: {
     flexShrink: 1,
+    minHeight: 0,
+  },
+  fillScroll: {
+    flex: 1,
   },
   content: {
     paddingHorizontal: 22,

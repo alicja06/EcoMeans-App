@@ -18,6 +18,7 @@ import type {
   CustomFrequencyRule,
   Frequency,
   RoomId,
+  TaskClass,
 } from '@/types';
 
 import { ROOMS } from '@/data/rooms';
@@ -31,6 +32,11 @@ import {
   toISODate,
 } from '@/lib/dates';
 import { Sheet } from '@/components/ui/Sheet';
+import {
+  getTaskClass,
+  SCHEDULE_MODE_MISMATCH_MESSAGE,
+  taskScheduleConflictsWithSurvey,
+} from '@/lib/schedule';
 
 const COLORS = {
   green: '#3b742f',
@@ -133,7 +139,7 @@ export function TaskSettingsSheet({
   task: CleaningTask;
   onClose: () => void;
 }) {
-  const { updateTask, skipTask, postponeTask, deleteTask } = useAppStore();
+  const { state, updateTask, skipTask, postponeTask, deleteTask } = useAppStore();
   const { showToast } = useToast();
   const { householdId } = useHousehold();
   const {
@@ -149,6 +155,7 @@ export function TaskSettingsSheet({
   const [roomId, setRoomId] = useState<RoomId>(task.roomId);
   const [minutes, setMinutes] = useState(String(task.minutes));
   const [frequency, setFrequency] = useState<Frequency>(task.frequency);
+  const [taskClass, setTaskClass] = useState<TaskClass>(getTaskClass(task));
   const [customRuleDraft, setCustomRuleDraft] = useState<CustomFrequencyRule>(
     getInitialCustomRule(task),
   );
@@ -160,6 +167,7 @@ export function TaskSettingsSheet({
   });
   const [assignedTo, setAssignedTo] = useState(task.assignedTo ?? '');
   const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
 
   const monthLabel = new Intl.DateTimeFormat('pl-PL', {
     month: 'long',
@@ -182,6 +190,20 @@ export function TaskSettingsSheet({
     );
     return toISODate(date);
   });
+  const scheduleMismatch = taskScheduleConflictsWithSurvey(
+    {
+      ...task,
+      frequency,
+      customDays:
+        frequency === 'custom' && customRuleDraft.unit === 'days'
+          ? customRuleDraft.interval
+          : null,
+      customRule: frequency === 'custom' ? customRuleDraft : null,
+      dueDate,
+      taskClass,
+    },
+    state.home,
+  );
 
   const updateCustomInterval = (value: number) => {
     setCustomRuleDraft((current) => ({
@@ -237,7 +259,7 @@ export function TaskSettingsSheet({
     });
   };
 
-  const saveDetails = () => {
+  const saveDetails = async () => {
     const trimmed = title.trim();
     const parsedMinutes = Number(minutes);
 
@@ -327,28 +349,49 @@ export function TaskSettingsSheet({
       nextCustomDays !== task.customDays ||
       ruleChanged;
 
-    updateTask(task.id, {
-      title: trimmed,
-      roomId,
-      minutes: parsedMinutes,
-      frequency,
-      customDays: nextCustomDays,
-      customRule: nextCustomRule,
-      scheduleNote: frequencyChanged ? null : task.scheduleNote,
-      ...(dueDate && dueDate !== task.dueDate ? { dueDate } : {}),
-      ...(householdId && isOwner
-        ? { assignedTo: assignedTo || null }
-        : {}),
-    });
+    try {
+      const saved = await updateTask(task.id, {
+        title: trimmed,
+        roomId,
+        minutes: parsedMinutes,
+        frequency,
+        customDays: nextCustomDays,
+        customRule: nextCustomRule,
+        taskClass,
+        scheduleNote: frequencyChanged ? null : task.scheduleNote,
+        ...(dueDate && dueDate !== task.dueDate ? { dueDate } : {}),
+        ...(householdId && isOwner
+          ? { assignedTo: assignedTo || null }
+          : {}),
+      });
+
+      if (!saved) {
+        setError('Nie udało się zapisać ustawień. Spróbuj ponownie.');
+        return false;
+      }
+    } catch (saveError) {
+      setError(
+        saveError instanceof Error
+          ? saveError.message
+          : 'Nie udało się zapisać ustawień. Spróbuj ponownie.',
+      );
+      return false;
+    }
 
     return true;
   };
 
-  const handleSave = () => {
-    if (!saveDetails()) return;
+  const handleSave = async () => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      if (!(await saveDetails())) return;
 
-    showToast('Zapisano ustawienia');
-    onClose();
+      showToast('Zapisano ustawienia');
+      onClose();
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handlePostpone = () => {
@@ -381,13 +424,17 @@ export function TaskSettingsSheet({
       onClose={onClose}
       footer={
         <Pressable
-          onPress={handleSave}
+          onPress={() => void handleSave()}
+          disabled={saving}
           style={({ pressed }) => [
             styles.saveButton,
-            pressed && styles.pressed,
+            saving && styles.saveButtonDisabled,
+            pressed && !saving && styles.pressed,
           ]}
         >
-          <AppText style={styles.saveButtonText}>Zapisz zmiany</AppText>
+          <AppText style={styles.saveButtonText}>
+            {saving ? 'Zapisywanie…' : 'Zapisz zmiany'}
+          </AppText>
         </Pressable>
       }
     >
@@ -515,6 +562,26 @@ export function TaskSettingsSheet({
           </AppText>
         </Field>
 
+        <Field label="Rodzaj czynności">
+          <View style={styles.choiceWrap}>
+            <ChoiceButton
+              label="Regularna"
+              selected={taskClass === 'regular'}
+              onPress={() => setTaskClass('regular')}
+              compact
+            />
+            <ChoiceButton
+              label="Okresowa"
+              selected={taskClass === 'periodic'}
+              onPress={() => setTaskClass('periodic')}
+              compact
+            />
+          </View>
+          <AppText style={styles.helperText}>
+            Klasyfikacja jest niezależna od interwału i decyduje o osobnym wyświetlaniu czynności okresowych.
+          </AppText>
+        </Field>
+
         <View style={styles.section}>
           <AppText style={styles.fieldLabel}>Częstotliwość</AppText>
 
@@ -532,6 +599,13 @@ export function TaskSettingsSheet({
               </View>
             ))}
           </View>
+          {scheduleMismatch ? (
+            <View style={styles.scheduleMismatch} accessibilityRole="alert">
+              <AppText style={styles.scheduleMismatchText}>
+                {SCHEDULE_MODE_MISMATCH_MESSAGE}
+              </AppText>
+            </View>
+          ) : null}
 
           {frequency === 'custom' && (
             <View style={styles.customBox}>
@@ -995,6 +1069,16 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 18,
   },
+  scheduleMismatch: {
+    borderRadius: 12,
+    backgroundColor: '#fff1d9',
+    padding: 12,
+  },
+  scheduleMismatchText: {
+    color: '#875b16',
+    fontSize: 13,
+    lineHeight: 19,
+  },
   dateButton: {
     width: '100%',
     minHeight: 56,
@@ -1246,6 +1330,9 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.green,
     paddingHorizontal: 18,
     paddingVertical: 14,
+  },
+  saveButtonDisabled: {
+    opacity: 0.6,
   },
   saveButtonText: {
     color: COLORS.white,

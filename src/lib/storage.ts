@@ -3,6 +3,7 @@ import type {
   AppState,
   CleaningTask,
   CleaningNeed,
+  CleaningScheduleMode,
   CustomAppliance,
   CustomRoom,
   HomeProfile,
@@ -10,14 +11,50 @@ import type {
   TaskSource,
 } from '@/types';
 import { createInitialState } from '@/data/initialState';
+import { TASK_LIBRARY } from '@/data/taskLibrary';
 
 const STORAGE_KEY_PREFIX = 'ecomeans-household-state-v1';
+
+function validTaskClass(value: unknown): value is 'regular' | 'periodic' {
+  return value === 'regular' || value === 'periodic';
+}
+
+const TASK_OVERRIDE_FIELDS = new Set([
+  'title',
+  'roomId',
+  'frequency',
+  'customDays',
+  'customRule',
+  'dueDate',
+  'minutes',
+  'enabled',
+  'scheduleNote',
+  'taskClass',
+]);
+
+function normalizeTaskOverrides(value: unknown): HomeProfile['taskOverrides'] {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  return Object.fromEntries(
+    Object.entries(value).flatMap(([id, fields]) => {
+      if (!Array.isArray(fields)) return [];
+      const validFields = fields.filter(
+        (field): field is NonNullable<HomeProfile['taskOverrides']>[string][number] =>
+          typeof field === 'string' && TASK_OVERRIDE_FIELDS.has(field),
+      );
+      return validFields.length > 0 ? [[id, [...new Set(validFields)]]] : [];
+    }),
+  );
+}
 
 function getStorageKey(householdId: string): string {
   return `${STORAGE_KEY_PREFIX}-${householdId}`;
 }
 
-function normalizeTask(task: Partial<CleaningTask>, index: number): CleaningTask | null {
+function normalizeTask(
+  task: Partial<CleaningTask>,
+  index: number,
+  taskClasses: HomeProfile['taskClasses'],
+): CleaningTask | null {
   if (
     !task ||
     typeof task.title !== 'string' ||
@@ -44,6 +81,11 @@ function normalizeTask(task: Partial<CleaningTask>, index: number): CleaningTask
     enabled: task.enabled ?? true,
     libraryId: task.libraryId ?? null,
     scheduleNote: task.scheduleNote ?? null,
+    taskClass: validTaskClass(task.taskClass)
+      ? task.taskClass
+      : (taskClasses?.[id] ??
+        TASK_LIBRARY.find((item) => item.id === task.libraryId)?.taskClass),
+    generationInfo: task.generationInfo,
     source,
   };
 }
@@ -68,6 +110,10 @@ function isCleaningNeed(value: unknown): value is CleaningNeed {
     value === 'frequentCooking' ||
     value === 'dustSensitivity'
   );
+}
+
+function isCleaningScheduleMode(value: unknown): value is CleaningScheduleMode {
+  return value === 'daily' || value === 'three-days' || value === 'weekly';
 }
 
 function normalizePets(value: unknown): PetType[] {
@@ -163,6 +209,15 @@ export function normalizeHomeProfile(
         ...(home.weekdays ? [1, 2, 3, 4, 5] : []),
         ...(home.weekends ? [0, 6] : []),
       ];
+  const scheduleMode = isCleaningScheduleMode(home.scheduleMode)
+    ? home.scheduleMode
+    : home.timeBudget === 'few-days'
+      ? 'three-days'
+      : home.timeBudget === 'one-day'
+        ? 'weekly'
+        : home.timeBudget === 'm10' || home.timeBudget === 'flexible'
+          ? 'daily'
+          : null;
 
   return {
     ...base,
@@ -182,6 +237,16 @@ export function normalizeHomeProfile(
     appliances: Array.isArray(home.appliances) ? home.appliances : [],
     customRooms: normalizeCustomRooms(home.customRooms),
     customAppliances: normalizeCustomAppliances(home.customAppliances),
+    taskClasses:
+      home.taskClasses && typeof home.taskClasses === 'object'
+        ? Object.fromEntries(
+            Object.entries(home.taskClasses).filter((entry): entry is [string, 'regular' | 'periodic'] =>
+              validTaskClass(entry[1]),
+            ),
+          )
+        : {},
+    taskOverrides: normalizeTaskOverrides(home.taskOverrides),
+    scheduleMode,
     cleaningDays,
     dayParts: Array.isArray(home.dayParts) ? home.dayParts : [],
     weekdays: home.weekdays ?? false,
@@ -203,9 +268,10 @@ export function loadState(householdId: string): AppState | null {
     }
 
     const base = createInitialState();
+    const home = normalizeHomeProfile(parsed.home, base.home);
 
     const tasks = parsed.tasks
-      .map((task, index) => normalizeTask(task, index))
+      .map((task, index) => normalizeTask(task, index, home.taskClasses))
       .filter((task): task is CleaningTask => task !== null);
 
     return {
@@ -224,7 +290,7 @@ export function loadState(householdId: string): AppState | null {
           ...parsed.profile.notifications,
         },
       },
-      home: normalizeHomeProfile(parsed.home, base.home),
+      home,
     };
   } catch {
     return null;

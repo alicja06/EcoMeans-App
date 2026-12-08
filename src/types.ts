@@ -29,6 +29,34 @@ export type Frequency =
   | "quarterly"
   | "custom";
 
+export type TaskClass = "regular" | "periodic";
+
+export interface TaskGenerationInfo {
+  baseFrequency: Frequency;
+  baseCustomDays: number | null;
+  baseCustomRule?: CustomFrequencyRule | null;
+  personalizedFrequency: Frequency;
+  personalizedCustomDays: number | null;
+  personalizedCustomRule?: CustomFrequencyRule | null;
+  appliedRules: string[];
+  inclusionReason: string;
+  taskClass: TaskClass;
+  basePriority: number;
+  personalizedPriority: number;
+}
+
+export type TaskUserOverrideField =
+  | "title"
+  | "roomId"
+  | "frequency"
+  | "customDays"
+  | "customRule"
+  | "dueDate"
+  | "minutes"
+  | "enabled"
+  | "scheduleNote"
+  | "taskClass";
+
 export type CustomFrequencyUnit = "days" | "weeks" | "months";
 
 export type MonthlyFrequencyPattern =
@@ -84,6 +112,8 @@ export type ScheduleStyle =
   | "block"
   | "mix";
 
+export type CleaningScheduleMode = "daily" | "three-days" | "weekly";
+
 export type ApplianceId =
   | "washer"
   | "dishwasher"
@@ -136,6 +166,9 @@ export interface CleaningTask {
   enabled: boolean;
   libraryId: string | null;
   scheduleNote: string | null;
+  taskClass?: TaskClass;
+  priority?: number;
+  generationInfo?: TaskGenerationInfo;
   assignedTo?: string | null;
   source: TaskSource;
 }
@@ -150,6 +183,7 @@ export interface HomeProfile {
   places: RoomId[];
   appliances: ApplianceId[];
   timeBudget: TimeBudget | null;
+  scheduleMode?: CleaningScheduleMode | null;
   weekdays: boolean;
   weekends: boolean;
   cleaningDays?: number[];
@@ -158,6 +192,8 @@ export interface HomeProfile {
   onboardingComplete: boolean;
   customRooms?: CustomRoom[];
   customAppliances?: CustomAppliance[];
+  taskClasses?: Record<string, TaskClass>;
+  taskOverrides?: Record<string, TaskUserOverrideField[]>;
 }
 
 export interface HistoryEntry {

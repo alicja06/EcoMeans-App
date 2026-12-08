@@ -2,12 +2,11 @@
 import { useState } from 'react';
 import {
   Pressable,
-  ScrollView,
   StyleSheet,
   View,
 } from 'react-native';
 
-import type { Frequency, RoomId } from '@/types';
+import type { Frequency, RoomId, TaskClass } from '@/types';
 import { TASK_SUGGESTIONS } from '@/data/initialState';
 import { FREQUENCY_OPTIONS } from '@/lib/tasks';
 import { todayISO } from '@/lib/dates';
@@ -27,10 +26,12 @@ export function AddTaskSheet({ roomId, onClose }: AddTaskSheetProps) {
   const { showToast } = useToast();
 
   const [title, setTitle] = useState('');
-  const [frequency, setFrequency] = useState<Frequency>('weekly');
+  const [frequency, setFrequency] = useState<Frequency | null>(null);
   const [customInput, setCustomInput] = useState('7');
-  const [minutes, setMinutes] = useState('15');
+  const [minutes, setMinutes] = useState('');
+  const [taskClass, setTaskClass] = useState<TaskClass | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
 
   const roomTitles = state.tasks
     .filter((task) => task.roomId === roomId)
@@ -42,9 +43,15 @@ export function AddTaskSheet({ roomId, onClose }: AddTaskSheetProps) {
 
   const trimmed = title.trim();
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
+    if (saving) return;
     if (!trimmed) {
       setError('Podaj nazwę zadania.');
+      return;
+    }
+
+    if (!frequency || !taskClass) {
+      setError('Wybierz rodzaj czynności i jej częstotliwość.');
       return;
     }
 
@@ -77,17 +84,34 @@ export function AddTaskSheet({ roomId, onClose }: AddTaskSheetProps) {
       return;
     }
 
-    addTask({
-      roomId,
-      title: trimmed,
-      frequency,
-      customDays,
-      startDate: todayISO(),
-      minutes: parsedMinutes,
-    });
+    setSaving(true);
+    try {
+      const saved = await addTask({
+        roomId,
+        title: trimmed,
+        frequency,
+        customDays,
+        startDate: todayISO(),
+        minutes: parsedMinutes,
+        taskClass,
+      });
 
-    showToast(`Dodano: ${trimmed}`);
-    onClose();
+      if (!saved) {
+        setError('Nie udało się dodać czynności. Spróbuj ponownie.');
+        return;
+      }
+
+      showToast(`Dodano: ${trimmed}`);
+      onClose();
+    } catch (submitError) {
+      setError(
+        submitError instanceof Error
+          ? submitError.message
+          : 'Nie udało się dodać czynności. Spróbuj ponownie.',
+      );
+    } finally {
+      setSaving(false);
+    }
   };
 
   const updateTitle = (value: string) => {
@@ -104,29 +128,26 @@ export function AddTaskSheet({ roomId, onClose }: AddTaskSheetProps) {
     <Sheet
       title="Nowe zadanie"
       onClose={onClose}
+      fillHeight
       footer={
         <Pressable
-          onPress={handleSubmit}
-          disabled={!trimmed}
+          onPress={() => void handleSubmit()}
+          disabled={saving}
           accessibilityRole="button"
           accessibilityLabel="Dodaj zadanie"
           style={({ pressed }) => [
             styles.submitButton,
-            !trimmed && styles.submitButtonDisabled,
-            pressed && trimmed && styles.pressed,
+            saving && styles.submitButtonDisabled,
+            pressed && !saving && styles.pressed,
           ]}
         >
           <AppText style={styles.submitButtonText}>
-            Dodaj zadanie
+            {saving ? 'Dodawanie…' : 'Dodaj zadanie'}
           </AppText>
         </Pressable>
       }
     >
-      <ScrollView
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={styles.content}
-      >
+      <View style={styles.content}>
         <View style={styles.field}>
           <AppText style={styles.label}>
             Nazwa zadania
@@ -168,6 +189,39 @@ export function AddTaskSheet({ roomId, onClose }: AddTaskSheetProps) {
             </View>
           </View>
         )}
+
+        <View style={styles.field}>
+          <AppText style={styles.label}>Rodzaj czynności</AppText>
+          <View style={styles.frequencyOptions}>
+            {([
+              ['regular', 'Regularna'],
+              ['periodic', 'Okresowa'],
+            ] as const).map(([value, label]) => {
+              const active = taskClass === value;
+              return (
+                <Pressable
+                  key={value}
+                  onPress={() => {
+                    setTaskClass(value);
+                    setError(null);
+                  }}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected: active }}
+                  style={[
+                    styles.frequencyOption,
+                    active
+                      ? styles.frequencyOptionActive
+                      : styles.frequencyOptionInactive,
+                  ]}
+                >
+                  <AppText style={[styles.frequencyText, active && styles.frequencyTextActive]}>
+                    {label}
+                  </AppText>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
 
         <View style={styles.field}>
           <AppText style={styles.label}>
@@ -262,7 +316,7 @@ export function AddTaskSheet({ roomId, onClose }: AddTaskSheetProps) {
             </AppText>
           </View>
         )}
-      </ScrollView>
+      </View>
     </Sheet>
   );
 }

@@ -1,32 +1,28 @@
-import { useState, type ReactNode } from 'react';
-import {
-  Pressable,
-  Share,
-  StyleSheet,
-  View,
-} from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Check, Crown, Share2, Users } from 'lucide-react-native';
+import { useState, type ReactNode } from "react";
+import { Pressable, Share, StyleSheet, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Check, Crown, Share2, Users, Copy } from "lucide-react-native";
 
-import { AppText } from '@/components/ui/AppText';
-import { AppTextInput } from '@/components/ui/AppTextInput';
-import { ScreenHeader } from '@/components/layout/ScreenHeader';
-import { useHousehold } from '@/auth/HouseholdContext';
-import { useHouseholdMembers } from '@/hooks/useHouseholdMembers';
-import { supabase } from '@/lib/supabase';
-import { useNavigation } from '@/store/NavigationContext';
-import { useToast } from '@/store/ToastContext';
+import { AppText } from "@/components/ui/AppText";
+import { AppTextInput } from "@/components/ui/AppTextInput";
+import { ScreenHeader } from "@/components/layout/ScreenHeader";
+import { useHousehold } from "@/auth/HouseholdContext";
+import { useHouseholdMembers } from "@/hooks/useHouseholdMembers";
+import { supabase } from "@/lib/supabase";
+import { useNavigation } from "@/store/NavigationContext";
+import { useToast } from "@/store/ToastContext";
+import * as Clipboard from "expo-clipboard";
 
 const COLORS = {
-  green: '#3b742f',
-  greenLight: '#e8f0e2',
-  cream: '#f5e6ce',
-  text: '#4e4d4d',
-  muted: '#77766f',
-  white: '#ffffff',
-  border: '#e8e1d5',
-  danger: '#c0392b',
-  dangerLight: '#fbe9e7',
+  green: "#3b742f",
+  greenLight: "#e8f0e2",
+  cream: "#f5e6ce",
+  text: "#4e4d4d",
+  muted: "#77766f",
+  white: "#ffffff",
+  border: "#e8e1d5",
+  danger: "#c0392b",
+  dangerLight: "#fbe9e7",
 };
 
 export function HouseholdMembersScreen() {
@@ -45,10 +41,10 @@ export function HouseholdMembersScreen() {
 
   const [selectedOwnerId, setSelectedOwnerId] = useState<string | null>(null);
   const [inviteCode, setInviteCode] = useState<string | null>(null);
-  const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteEmail, setInviteEmail] = useState("");
   const [actionError, setActionError] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState<
-    'owner' | 'invite' | 'email' | null
+    "owner" | "invite" | "email" | null
   >(null);
 
   const ownerName =
@@ -57,11 +53,11 @@ export function HouseholdMembersScreen() {
   async function handleSelectOwner() {
     if (!householdId || !selectedOwnerId || busyAction) return;
 
-    setBusyAction('owner');
+    setBusyAction("owner");
     setActionError(null);
 
     try {
-      const { data, error } = await supabase.rpc('set_household_owner', {
+      const { data, error } = await supabase.rpc("set_household_owner", {
         p_household_id: householdId,
         p_owner_user_id: selectedOwnerId,
       });
@@ -72,13 +68,13 @@ export function HouseholdMembersScreen() {
       setSelectedOwnerId(null);
 
       if (data === selectedOwnerId) {
-        showToast('Ustawiono właściciela gospodarstwa');
+        showToast("Ustawiono właściciela gospodarstwa");
       } else {
-        setActionError('Właściciel został już wybrany przez inną osobę.');
+        setActionError("Właściciel został już wybrany przez inną osobę.");
       }
     } catch (requestError) {
-      console.error('Nie udało się ustawić właściciela:', requestError);
-      setActionError('Nie udało się ustawić właściciela. Spróbuj ponownie.');
+      console.error("Nie udało się ustawić właściciela:", requestError);
+      setActionError("Nie udało się ustawić właściciela. Spróbuj ponownie.");
     } finally {
       setBusyAction(null);
     }
@@ -87,25 +83,25 @@ export function HouseholdMembersScreen() {
   async function handleCreateInviteCode() {
     if (!householdId || busyAction) return;
 
-    setBusyAction('invite');
+    setBusyAction("invite");
     setActionError(null);
     setInviteCode(null);
 
     try {
       const { data, error } = await supabase.rpc(
-        'create_household_invite_code',
+        "create_household_invite_code",
         { p_household_id: householdId },
       );
 
       if (error) throw error;
-      if (typeof data !== 'string' || !data) {
-        throw new Error('Nie otrzymano kodu zaproszenia.');
+      if (typeof data !== "string" || !data) {
+        throw new Error("Nie otrzymano kodu zaproszenia.");
       }
 
       setInviteCode(data);
     } catch (requestError) {
-      console.error('Nie udało się utworzyć kodu zaproszenia:', requestError);
-      setActionError('Nie udało się utworzyć zaproszenia. Spróbuj ponownie.');
+      console.error("Nie udało się utworzyć kodu zaproszenia:", requestError);
+      setActionError("Nie udało się utworzyć zaproszenia. Spróbuj ponownie.");
     } finally {
       setBusyAction(null);
     }
@@ -119,11 +115,22 @@ export function HouseholdMembersScreen() {
         {
           message: `Dołącz do naszego gospodarstwa w EcoMeans. W aplikacji wybierz „Dołączam do istniejącego” i wpisz kod: ${inviteCode}. Kod jest jednorazowy i ważny 7 dni.`,
         },
-        { dialogTitle: 'Zaproś domownika' },
+        { dialogTitle: "Zaproś domownika" },
       );
     } catch (shareError) {
-      console.error('Nie udało się udostępnić kodu zaproszenia:', shareError);
-      setActionError('Nie udało się otworzyć udostępniania kodu.');
+      console.error("Nie udało się udostępnić kodu zaproszenia:", shareError);
+      setActionError("Nie udało się otworzyć udostępniania kodu.");
+    }
+  }
+  async function handleCopyInviteCode() {
+    if (!inviteCode) return;
+
+    try {
+      await Clipboard.setStringAsync(inviteCode);
+      showToast("Kod zaproszenia skopiowany");
+    } catch (copyError) {
+      console.error("Nie udało się skopiować kodu zaproszenia:", copyError);
+      showToast("Nie udało się skopiować kodu");
     }
   }
 
@@ -133,27 +140,27 @@ export function HouseholdMembersScreen() {
     if (!householdId || !email || busyAction) return;
 
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      setActionError('Wpisz poprawny adres e-mail domownika.');
+      setActionError("Wpisz poprawny adres e-mail domownika.");
       return;
     }
 
-    setBusyAction('email');
+    setBusyAction("email");
     setActionError(null);
 
     try {
       const { error } = await supabase.functions.invoke(
-        'send-household-invite',
+        "send-household-invite",
         { body: { email, householdId } },
       );
 
       if (error) throw error;
 
-      setInviteEmail('');
-      showToast('Wysłano zaproszenie e-mailem');
+      setInviteEmail("");
+      showToast("Wysłano zaproszenie e-mailem");
     } catch (requestError) {
-      console.error('Nie udało się wysłać zaproszenia e-mailem:', requestError);
+      console.error("Nie udało się wysłać zaproszenia e-mailem:", requestError);
       setActionError(
-        'Nie udało się wysłać e-maila. Jeśli ta osoba ma już konto EcoMeans, udostępnij jej kod.',
+        "Nie udało się wysłać e-maila. Jeśli ta osoba ma już konto EcoMeans, udostępnij jej kod.",
       );
     } finally {
       setBusyAction(null);
@@ -164,17 +171,12 @@ export function HouseholdMembersScreen() {
     <>
       <ScreenHeader title="Domownicy" onBack={goBack} />
 
-      <View
-        style={[
-          styles.container,
-          { paddingBottom: 28 + insets.bottom },
-        ]}
-      >
+      <View style={[styles.container, { paddingBottom: 28 + insets.bottom }]}>
         <View style={styles.introCard}>
           <Users size={22} color={COLORS.green} />
           <AppText style={styles.introText}>
-            Domownicy widzą wspólny plan i mogą oznaczać zadania jako
-            wykonane. Przypisaniami zarządza właściciel gospodarstwa.
+            Domownicy widzą wspólny plan i mogą oznaczać zadania jako wykonane.
+            Przypisaniami zarządza właściciel gospodarstwa.
           </AppText>
         </View>
 
@@ -244,16 +246,15 @@ export function HouseholdMembersScreen() {
               Wybierzcie właściciela
             </AppText>
             <AppText style={styles.bodyText}>
-              To istniejące gospodarstwo nie ma jeszcze zapisanego
-              właściciela. Wybór jest jednorazowy i może go dokonać każdy
-              domownik.
+              To istniejące gospodarstwo nie ma jeszcze zapisanego właściciela.
+              Wybór jest jednorazowy i może go dokonać każdy domownik.
             </AppText>
             {selectedOwnerId ? (
               <ActionButton
                 label={
-                  busyAction === 'owner'
-                    ? 'Zapisywanie...'
-                    : 'Ustaw wybraną osobę jako właściciela'
+                  busyAction === "owner"
+                    ? "Zapisywanie..."
+                    : "Ustaw wybraną osobę jako właściciela"
                 }
                 onPress={() => void handleSelectOwner()}
                 disabled={busyAction !== null}
@@ -266,8 +267,8 @@ export function HouseholdMembersScreen() {
           <View style={styles.card}>
             <AppText style={styles.sectionTitle}>Zaproszenie</AppText>
             <AppText style={styles.bodyText}>
-              Utwórz jednorazowy kod dla kolejnego domownika. Kod wygaśnie po
-              7 dniach.
+              Utwórz jednorazowy kod dla kolejnego domownika. Kod wygaśnie po 7
+              dniach.
             </AppText>
 
             {inviteCode ? (
@@ -280,14 +281,19 @@ export function HouseholdMembersScreen() {
                   onPress={() => void handleShareInviteCode()}
                   icon={<Share2 size={17} color={COLORS.white} />}
                 />
+                <ActionButton
+                  label="Kopiuj kod"
+                  onPress={() => void handleCopyInviteCode()}
+                  icon={<Copy size={17} color={COLORS.white} />}
+                />
               </View>
             ) : null}
 
             <ActionButton
               label={
-                busyAction === 'invite'
-                  ? 'Tworzenie kodu...'
-                  : 'Utwórz kod zaproszenia'
+                busyAction === "invite"
+                  ? "Tworzenie kodu..."
+                  : "Utwórz kod zaproszenia"
               }
               onPress={() => void handleCreateInviteCode()}
               disabled={busyAction !== null}
@@ -322,9 +328,9 @@ export function HouseholdMembersScreen() {
             />
             <ActionButton
               label={
-                busyAction === 'email'
-                  ? 'Wysyłanie...'
-                  : 'Wyślij zaproszenie e-mailem'
+                busyAction === "email"
+                  ? "Wysyłanie..."
+                  : "Wyślij zaproszenie e-mailem"
               }
               onPress={() => void handleSendEmailInvite()}
               disabled={busyAction !== null || !inviteEmail.trim()}
@@ -387,8 +393,8 @@ const styles = StyleSheet.create({
     gap: 16,
   },
   introCard: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
+    flexDirection: "row",
+    alignItems: "flex-start",
     gap: 12,
     padding: 16,
     borderRadius: 20,
@@ -410,7 +416,7 @@ const styles = StyleSheet.create({
   sectionTitle: {
     color: COLORS.text,
     fontSize: 17,
-    fontFamily: 'SenBold',
+    fontFamily: "SenBold",
   },
   bodyText: {
     color: COLORS.muted,
@@ -419,9 +425,9 @@ const styles = StyleSheet.create({
   },
   memberRow: {
     minHeight: 52,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     gap: 12,
     paddingVertical: 8,
     borderTopWidth: 1,
@@ -434,16 +440,16 @@ const styles = StyleSheet.create({
   memberName: {
     color: COLORS.text,
     fontSize: 14,
-    fontFamily: 'SenBold',
+    fontFamily: "SenBold",
   },
   ownerLabel: {
     color: COLORS.green,
     fontSize: 12,
-    fontFamily: 'SenBold',
+    fontFamily: "SenBold",
   },
   ownerInfoCard: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
+    flexDirection: "row",
+    alignItems: "flex-start",
     gap: 10,
     padding: 16,
     borderWidth: 1,
@@ -458,7 +464,7 @@ const styles = StyleSheet.create({
     lineHeight: 20,
   },
   inviteCodeBox: {
-    alignItems: 'center',
+    alignItems: "center",
     gap: 12,
     padding: 16,
     borderRadius: 16,
@@ -477,20 +483,20 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     color: COLORS.text,
     fontSize: 14,
-    fontFamily: 'Sen',
+    fontFamily: "Sen",
     backgroundColor: COLORS.white,
   },
   inviteCode: {
     color: COLORS.text,
     fontSize: 15,
-    fontFamily: 'SenBold',
-    textAlign: 'center',
+    fontFamily: "SenBold",
+    textAlign: "center",
   },
   actionButton: {
     minHeight: 48,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
     gap: 8,
     paddingHorizontal: 14,
     borderRadius: 15,
@@ -499,8 +505,8 @@ const styles = StyleSheet.create({
   actionButtonText: {
     color: COLORS.white,
     fontSize: 13,
-    fontFamily: 'SenBold',
-    textAlign: 'center',
+    fontFamily: "SenBold",
+    textAlign: "center",
   },
   errorCard: {
     gap: 10,

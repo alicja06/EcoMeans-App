@@ -4,6 +4,8 @@ import type {
   Frequency,
   HomeProfile,
   RoomId,
+  TaskClass,
+  TaskGenerationInfo,
 } from "@/types";
 import { busyHome, hasPets } from "@/data/home";
 import { hasPlace } from "@/data/rooms";
@@ -16,8 +18,10 @@ export interface LibraryTask {
   customDays: number | null;
   customRule?: CustomFrequencyRule | null;
   minutes: number;
+  taskClass: TaskClass;
   priority: number;
   scheduleNote: string | null;
+  inclusionReason: (home: HomeProfile) => string;
   include: (home: HomeProfile) => boolean;
   tune?: (
     home: HomeProfile,
@@ -30,9 +34,10 @@ export interface LibraryTask {
       | "customDays"
       | "customRule"
       | "minutes"
+      | "priority"
       | "scheduleNote"
     >
-  >;
+  > & { appliedRules?: string[] };
 }
 
 function task(
@@ -55,11 +60,20 @@ function task(
     customDays,
     customRule: null,
     minutes,
+    taskClass: "regular",
     priority,
     scheduleNote,
+    inclusionReason: () =>
+      "Czynność spełnia warunki katalogowe na podstawie odpowiedzi z ankiety.",
     include,
     tune,
   };
+}
+
+function periodicTask(
+  ...args: Parameters<typeof task>
+): LibraryTask {
+  return { ...task(...args), taskClass: "periodic" };
 }
 
 function hasAppliance(home: HomeProfile, id: ApplianceId): boolean {
@@ -70,17 +84,6 @@ function serviceRoom(home: HomeProfile): RoomId {
   if (hasPlace(home.places, "utility")) return "utility";
   if (hasPlace(home.places, "bathroom")) return "bathroom";
   return "other";
-}
-
-function vacuumTitle(home: HomeProfile): string {
-  const names: string[] = [];
-  if (hasPlace(home.places, "living")) names.push("salonu");
-  if (hasPlace(home.places, "hallway")) names.push("przedpokoju");
-  if (names.length >= 2) return `Odkurzanie ${names[0]} i ${names[1]}`;
-  if (names.length === 1) return `Odkurzanie ${names[0]}`;
-  if (hasPlace(home.places, "bedroom")) return "Odkurzanie sypialni";
-  if (hasPlace(home.places, "kids")) return "Odkurzanie pokoju dziecięcego";
-  return "Odkurzanie";
 }
 
 function vacuumRoom(home: HomeProfile): RoomId {
@@ -103,7 +106,10 @@ const livingSpaces = (home: HomeProfile) =>
   hasPlace(home.places, "hallway") ||
   hasPlace(home.places, "kids");
 
-// Częstotliwości są przykładowymi wartościami startowymi, a nie uniwersalnymi zaleceniami.
+const hasCatalogPlace = (home: HomeProfile) =>
+  home.places.some((place) => !place.startsWith("custom:") && place !== "other");
+
+// Częstotliwości są wartościami katalogowymi, a nie uniwersalnymi zaleceniami.
 export const TASK_LIBRARY: LibraryTask[] = [
   task("k-blaty", "Mycie blatów", "kitchen", "daily", null, 5, 1, (home) =>
     hasPlace(home.places, "kitchen"),
@@ -119,22 +125,23 @@ export const TASK_LIBRARY: LibraryTask[] = [
     (home) => hasPlace(home.places, "kitchen"),
     "Kilka razy w tygodniu",
     (home) => {
+      const appliedRules: string[] = [];
       if (home.specialNeeds.includes("frequentCooking")) {
-        return {
-          customDays: 2,
-          scheduleNote: "Co 2 dni przy częstym gotowaniu",
-        };
+        appliedRules.push("Częste gotowanie zwiększa częstotliwość czyszczenia zlewu.");
       }
-
-      return busyHome(home)
+      if (busyHome(home)) {
+        appliedRules.push("Większa liczba domowników zwiększa częstotliwość czyszczenia zlewu.");
+      }
+      return appliedRules.length > 0
         ? {
             customDays: 2,
-            scheduleNote: "Co 2 dni przy większej liczbie domowników",
+            scheduleNote: "Co 2 dni – częste gotowanie lub większa liczba domowników",
+            appliedRules,
           }
         : {};
     },
   ),
-  task(
+  periodicTask(
     "k-piekarnik",
     "Czyszczenie piekarnika",
     "kitchen",
@@ -145,7 +152,7 @@ export const TASK_LIBRARY: LibraryTask[] = [
     (home) => hasAppliance(home, "oven"),
     "Okresowo, zależnie od używania",
   ),
-  task(
+  periodicTask(
     "k-lodowka",
     "Czyszczenie lodówki",
     "kitchen",
@@ -156,7 +163,7 @@ export const TASK_LIBRARY: LibraryTask[] = [
     (home) => hasAppliance(home, "fridge"),
     "Raz w miesiącu",
   ),
-  task(
+  periodicTask(
     "k-okap",
     "Czyszczenie okapu",
     "kitchen",
@@ -169,8 +176,10 @@ export const TASK_LIBRARY: LibraryTask[] = [
     (home) =>
       home.specialNeeds.includes("frequentCooking")
         ? {
+            frequency: "custom",
             customDays: 30,
             scheduleNote: "Co miesiąc przy częstym gotowaniu",
+            appliedRules: ["Częste gotowanie zwiększa częstotliwość czyszczenia okapu."],
           }
         : {},
   ),
@@ -186,7 +195,10 @@ export const TASK_LIBRARY: LibraryTask[] = [
     "Kilka razy w tygodniu",
     (home) =>
       home.smallChildren || home.household === "family"
-        ? { customDays: 2 }
+        ? {
+            customDays: 2,
+            appliedRules: ["Dzieci w gospodarstwie zwiększają częstotliwość mycia umywalki."],
+          }
         : {},
   ),
   task(
@@ -203,6 +215,10 @@ export const TASK_LIBRARY: LibraryTask[] = [
     (home) => ({
       roomId: hasPlace(home.places, "bathroom") ? "bathroom" : "toilet",
       customDays: home.smallChildren || home.household === "family" ? 2 : 3,
+      appliedRules:
+        home.smallChildren || home.household === "family"
+          ? ["Dzieci w gospodarstwie zwiększają częstotliwość czyszczenia toalety."]
+          : [],
     }),
   ),
   task(
@@ -216,7 +232,7 @@ export const TASK_LIBRARY: LibraryTask[] = [
     (home) => hasPlace(home.places, "bathroom"),
     "Raz w tygodniu",
   ),
-  task(
+  periodicTask(
     "b-odplywy",
     "Czyszczenie odpływów",
     "bathroom",
@@ -231,7 +247,7 @@ export const TASK_LIBRARY: LibraryTask[] = [
       roomId: hasPlace(home.places, "bathroom") ? "bathroom" : "toilet",
     }),
   ),
-  task(
+  periodicTask(
     "a-pralka",
     "Czyszczenie pralki",
     "other",
@@ -245,7 +261,7 @@ export const TASK_LIBRARY: LibraryTask[] = [
       roomId: serviceRoom(home),
     }),
   ),
-  task(
+  periodicTask(
     "a-zmywarka",
     "Czyszczenie zmywarki",
     "kitchen",
@@ -256,7 +272,7 @@ export const TASK_LIBRARY: LibraryTask[] = [
     (home) => hasAppliance(home, "dishwasher"),
     "Np. co 1–3 miesiące",
   ),
-  task(
+  periodicTask(
     "a-filtr",
     "Czyszczenie filtra zmywarki",
     "kitchen",
@@ -267,7 +283,7 @@ export const TASK_LIBRARY: LibraryTask[] = [
     (home) => hasAppliance(home, "dishwasher"),
     "Np. raz w miesiącu",
   ),
-  task(
+  periodicTask(
     "a-ekspres",
     "Czyszczenie ekspresu",
     "kitchen",
@@ -278,7 +294,7 @@ export const TASK_LIBRARY: LibraryTask[] = [
     (home) => hasAppliance(home, "coffee"),
     "Według instrukcji i komunikatów urządzenia",
   ),
-  task(
+  periodicTask(
     "a-odkurzacz",
     "Czyszczenie odkurzacza",
     "other",
@@ -292,12 +308,14 @@ export const TASK_LIBRARY: LibraryTask[] = [
       hasPets(home)
         ? {
             roomId: serviceRoom(home),
+            frequency: "custom",
             customDays: 14,
             scheduleNote: "Co 2 tygodnie przy zwierzętach",
+            appliedRules: ["Zwierzęta zwiększają częstotliwość czyszczenia odkurzacza."],
           }
         : { roomId: serviceRoom(home) },
   ),
-  task(
+  periodicTask(
     "a-klima",
     "Czyszczenie klimatyzacji",
     "other",
@@ -307,21 +325,18 @@ export const TASK_LIBRARY: LibraryTask[] = [
     35,
     (home) => hasAppliance(home, "aircon"),
     "Okresowo, według instrukcji urządzenia",
-    (home) => ({ roomId: serviceRoom(home) }),
   ),
   task(
     "o-odkurzanie",
-    "Odkurzanie",
-    "living",
+    "Odkurzanie całego domu",
+    "other",
     "custom",
     3,
     20,
     5,
-    livingSpaces,
+    hasCatalogPlace,
     "1–3 razy w tygodniu",
     (home) => ({
-      title: vacuumTitle(home),
-      roomId: vacuumRoom(home),
       customDays:
         hasPets(home) ||
         home.specialNeeds.includes("dustSensitivity") ||
@@ -338,30 +353,28 @@ export const TASK_LIBRARY: LibraryTask[] = [
               home.household === "family"
             ? "Co 2 dni przy większej liczbie domowników"
             : "Co 3 dni",
-      minutes: home.timeBudget === "m10" ? 12 : 20,
+      appliedRules: [
+        ...(hasPets(home) ? ["Zwierzęta zwiększają częstotliwość odkurzania."] : []),
+        ...(home.specialNeeds.includes("dustSensitivity")
+          ? ["Wrażliwość na kurz zwiększa częstotliwość odkurzania."]
+          : []),
+        ...(home.smallChildren ? ["Dzieci w gospodarstwie zwiększają częstotliwość odkurzania."] : []),
+        ...(home.household === "several" || home.household === "family"
+          ? ["Większa liczba domowników zwiększa częstotliwość odkurzania."]
+          : []),
+      ],
     }),
   ),
   task(
     "o-podlogi",
-    "Mycie podłóg",
-    "hallway",
+    "Mycie podłóg w całym domu",
+    "other",
     "weekly",
     null,
     25,
     9,
-    (home) =>
-      livingSpaces(home) ||
-      hasPlace(home.places, "kitchen") ||
-      hasPlace(home.places, "bathroom"),
+    hasCatalogPlace,
     "Raz w tygodniu",
-    (home) => ({
-      roomId: hasPlace(home.places, "hallway")
-        ? "hallway"
-        : hasPlace(home.places, "living")
-          ? "living"
-          : "kitchen",
-      minutes: home.timeBudget === "m10" ? 20 : 25,
-    }),
   ),
   task(
     "o-kurz",
@@ -374,38 +387,39 @@ export const TASK_LIBRARY: LibraryTask[] = [
     (home) => livingSpaces(home),
     "Raz w tygodniu",
     (home) => {
-      const base = {
-        roomId: vacuumRoom(home),
-        minutes: home.timeBudget === "m10" ? 10 : 15,
-      };
+      const base = { roomId: vacuumRoom(home), minutes: 15 };
+      const appliedRules: string[] = [];
+      let frequency: Frequency = "weekly";
+      let customDays: number | null = null;
+      let customRule: CustomFrequencyRule | null = null;
+      let scheduleNote: string | null = "Raz w tygodniu";
 
       if (home.specialNeeds.includes("dustSensitivity")) {
-        return {
-          ...base,
-          frequency: "custom",
-          customDays: null,
-          customRule: {
-            unit: "weeks",
-            interval: 1,
-            weekdays: [1, 4],
-          },
-          scheduleNote: "Dwa razy w tygodniu przy wrażliwości na kurz",
-        };
+        frequency = "custom";
+        customRule = { unit: "weeks", interval: 1, weekdays: [1, 4] };
+        scheduleNote = "Dwa razy w tygodniu przy wrażliwości na kurz";
+        appliedRules.push("Wrażliwość na kurz zwiększa częstotliwość ścierania kurzu.");
       }
-
       if (home.specialNeeds.includes("remoteWork")) {
-        return {
-          ...base,
-          frequency: "custom",
-          customDays: 6,
-          scheduleNote: "Co 6 dni przy pracy zdalnej",
-        };
+        appliedRules.push("Praca zdalna zwiększa częstotliwość ścierania kurzu.");
+        if (!home.specialNeeds.includes("dustSensitivity")) {
+          frequency = "custom";
+          customDays = 6;
+          scheduleNote = "Co 6 dni przy pracy zdalnej";
+        }
       }
 
-      return base;
+      return {
+        ...base,
+        frequency,
+        customDays,
+        customRule,
+        scheduleNote,
+        appliedRules,
+      };
     },
   ),
-  task(
+  periodicTask(
     "o-okna",
     "Mycie okien",
     "other",
@@ -413,10 +427,10 @@ export const TASK_LIBRARY: LibraryTask[] = [
     null,
     60,
     40,
-    (home) => home.places.length > 0,
+    hasCatalogPlace,
     "Sezonowo lub według potrzeb",
   ),
-  task(
+  periodicTask(
     "o-zaslony",
     "Pranie zasłon i firan",
     "bedroom",
@@ -453,16 +467,16 @@ export const TASK_LIBRARY: LibraryTask[] = [
     (home) => hasPlace(home.places, "kids"),
     "Raz w tygodniu",
   ),
-  task(
+  periodicTask(
     "o-balkon",
     "Zamiatanie balkonu lub tarasu",
     "balcony",
-    "weekly",
+    "monthly",
     null,
     15,
     17,
     (home) => hasPlace(home.places, "balcony"),
-    "Raz w tygodniu",
+    "Co miesiąc",
   ),
   task(
     "o-legowisko",
@@ -481,9 +495,59 @@ export const TASK_LIBRARY: LibraryTask[] = [
   ),
 ];
 
-export function libraryTasksForHome(home: HomeProfile): LibraryTask[] {
+export interface PersonalizedLibraryTask extends LibraryTask {
+  generationInfo: TaskGenerationInfo;
+}
+
+const ROOM_LABELS: Partial<Record<RoomId, string>> = {
+  kitchen: "kuchnia",
+  bathroom: "łazienka",
+  toilet: "toaleta",
+  living: "salon",
+  bedroom: "sypialnia",
+  hallway: "przedpokój",
+  kids: "pokój dziecięcy",
+  utility: "pomieszczenie gospodarcze",
+  balcony: "balkon lub taras",
+};
+
+function reasonForInclusion(item: LibraryTask, home: HomeProfile): string {
+  if (item.roomId !== "other" && hasPlace(home.places, item.roomId)) {
+    return `Uwzględniono wybrane pomieszczenie: ${ROOM_LABELS[item.roomId] ?? item.roomId}.`;
+  }
+  return item.inclusionReason(home);
+}
+
+export function personalizeLibraryTasks(
+  home: HomeProfile,
+): PersonalizedLibraryTask[] {
   return TASK_LIBRARY.filter((item) => item.include(home)).map((item) => {
     const tuned = item.tune?.(home) ?? {};
-    return { ...item, ...tuned };
+    const { appliedRules = [], ...changes } = tuned;
+    const personalized = { ...item, ...changes };
+    const baseCustomRule = item.customRule ?? null;
+    const personalizedCustomRule = personalized.customRule ?? null;
+    const rules = [...new Set(appliedRules)];
+
+    return {
+      ...personalized,
+      generationInfo: {
+        baseFrequency: item.frequency,
+        baseCustomDays: item.customDays,
+        baseCustomRule,
+        personalizedFrequency: personalized.frequency,
+        personalizedCustomDays: personalized.customDays,
+        personalizedCustomRule,
+        appliedRules: rules,
+        inclusionReason: reasonForInclusion(item, home),
+        taskClass: item.taskClass,
+        basePriority: item.priority,
+        personalizedPriority: personalized.priority,
+      },
+    };
   });
+}
+
+export function libraryTasksForHome(home: HomeProfile): LibraryTask[] {
+  return personalizeLibraryTasks(home).map(({ generationInfo: _info, ...item }) => item);
 }

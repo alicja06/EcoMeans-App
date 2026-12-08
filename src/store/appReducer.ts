@@ -5,6 +5,7 @@ import type {
   HomeProfile,
   Profile,
   ShoppingItem,
+  TaskUserOverrideField,
 } from "@/types";
 import { addDays } from "@/lib/dates";
 import { nextScheduledDate } from "@/lib/schedule";
@@ -109,9 +110,46 @@ export function appReducer(state: AppState, action: AppAction): AppState {
   switch (action.type) {
     case "toggleTaskDone":
       return toggleTaskDone(state, action);
-    case "addTask":
-      return { ...state, tasks: [...state.tasks, action.task] };
-    case "updateTask":
+    case "addTask": {
+      const taskClasses = action.task.taskClass
+        ? {
+            ...(state.home.taskClasses ?? {}),
+            [action.task.id]: action.task.taskClass,
+          }
+        : state.home.taskClasses;
+      return {
+        ...state,
+        tasks: [...state.tasks, action.task],
+        home: { ...state.home, taskClasses },
+      };
+    }
+    case "updateTask": {
+      const updatedTask = state.tasks.find((task) => task.id === action.taskId);
+      const taskClass = action.patch.taskClass ?? updatedTask?.taskClass;
+      const taskClasses = { ...(state.home.taskClasses ?? {}) };
+      if (taskClass) taskClasses[action.taskId] = taskClass;
+      const overrideFields = new Set(
+        state.home.taskOverrides?.[action.taskId] ?? [],
+      );
+      const trackedFields: TaskUserOverrideField[] = [
+        "title",
+        "roomId",
+        "frequency",
+        "customDays",
+        "customRule",
+        "dueDate",
+        "minutes",
+        "enabled",
+        "scheduleNote",
+        "taskClass",
+      ];
+      for (const field of trackedFields) {
+        if (field in action.patch) overrideFields.add(field);
+      }
+      const taskOverrides = {
+        ...(state.home.taskOverrides ?? {}),
+        [action.taskId]: [...overrideFields],
+      };
       return {
         ...state,
         tasks: state.tasks.map((task) =>
@@ -119,7 +157,9 @@ export function appReducer(state: AppState, action: AppAction): AppState {
             ? { ...task, ...action.patch, id: task.id }
             : task,
         ),
+        home: { ...state.home, taskClasses, taskOverrides },
       };
+    }
     case "skipTask":
       return {
         ...state,
@@ -181,6 +221,19 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         ...state,
         tasks: state.tasks.filter((task) => task.id !== action.taskId),
         excludedLibraryTaskIds,
+        home: {
+          ...state.home,
+          taskClasses: Object.fromEntries(
+            Object.entries(state.home.taskClasses ?? {}).filter(
+              ([id]) => id !== action.taskId,
+            ),
+          ),
+          taskOverrides: Object.fromEntries(
+            Object.entries(state.home.taskOverrides ?? {}).filter(
+              ([id]) => id !== action.taskId,
+            ),
+          ),
+        },
       };
     }
     case "toggleFavorite":
@@ -253,12 +306,35 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         });
 
       const userTasks = state.tasks.filter((task) => task.source === "user");
+      const nextTasks = [...userTasks, ...plannedTasks];
+      const nextTaskIds = new Set(nextTasks.map((task) => task.id));
+      const taskClasses = Object.fromEntries(
+        Object.entries(state.home.taskClasses ?? {}).filter(([id]) =>
+          nextTaskIds.has(id),
+        ),
+      );
+      for (const task of nextTasks) {
+        if (task.taskClass) taskClasses[task.id] = task.taskClass;
+      }
+      const taskOverrides: NonNullable<HomeProfile["taskOverrides"]> = {};
+      for (const taskId of nextTaskIds) {
+        const fields = new Set([
+          ...(state.home.taskOverrides?.[taskId] ?? []),
+          ...(action.home.taskOverrides?.[taskId] ?? []),
+        ]);
+        if (fields.size > 0) taskOverrides[taskId] = [...fields];
+      }
 
       return {
         ...state,
-        tasks: [...userTasks, ...plannedTasks],
+        tasks: nextTasks,
         excludedLibraryTaskIds: action.excludedLibraryTaskIds,
-        home: { ...action.home, onboardingComplete: true },
+        home: {
+          ...action.home,
+          onboardingComplete: true,
+          taskClasses,
+          taskOverrides,
+        },
       };
     }
     case "reset":

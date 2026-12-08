@@ -7,8 +7,19 @@ import { PET_OPTIONS, SPECIAL_NEED_OPTIONS } from '@/data/home';
 import { useAppStore } from '@/store/AppStoreContext';
 import { useNavigation } from '@/store/NavigationContext';
 import { useToast } from '@/store/ToastContext';
-import { todayISO } from '@/lib/dates';
-import { horizonDates, planSubtitle } from '@/lib/schedule';
+import { formatFullDate, todayISO } from '@/lib/dates';
+import {
+  buildPlanTasks,
+  estimateWeeklyPlanLoad,
+  getManualOverloadChanges,
+  getTaskPreviewGroup,
+  hasManualOverTargetLoad,
+  hasUserLoadChanges,
+  loadConflictMessage,
+  frequencyDescription,
+  horizonDates,
+  planSubtitle,
+} from '@/lib/schedule';
 import { ScreenHeader } from '@/components/layout/ScreenHeader';
 import { WeekBoard } from '@/components/plan/WeekBoard';
 import { TaskSettingsSheet } from '@/components/tasks/TaskSettingsSheet';
@@ -25,7 +36,32 @@ export function WeekPlanScreen() {
   const today = todayISO();
   const dates = horizonDates(today);
 
-  const active = state.tasks.filter((task) => task.enabled);
+  const active = state.tasks.filter(
+    (task) => task.enabled && getTaskPreviewGroup(task) !== 'periodic',
+  );
+  const periodic = state.tasks.filter(
+    (task) => task.enabled && getTaskPreviewGroup(task) === 'periodic',
+  );
+  const weeklyLoad = estimateWeeklyPlanLoad(state.tasks, state.home, today);
+  const baselineHome = { ...state.home, taskOverrides: {} };
+  const baselineTasks = buildPlanTasks(
+    baselineHome,
+    today,
+    state.excludedLibraryTaskIds ?? [],
+  );
+  const baselineLoad = estimateWeeklyPlanLoad(baselineTasks, baselineHome, today);
+  const manualOverload =
+    hasUserLoadChanges(state.tasks, state.home) &&
+    hasManualOverTargetLoad(weeklyLoad, baselineLoad);
+  const manualOverloadChanges = manualOverload
+    ? getManualOverloadChanges(
+        state.tasks,
+        state.home,
+        baselineTasks,
+        weeklyLoad,
+        baselineLoad,
+      )
+    : [];
   const selectedPets = PET_OPTIONS.filter((pet) =>
     state.home.pets.includes(pet.id),
   ).map((pet) => pet.label.toLowerCase());
@@ -37,6 +73,7 @@ export function WeekPlanScreen() {
     .filter(
       (task) =>
         task.enabled &&
+        getTaskPreviewGroup(task) !== 'periodic' &&
         task.dueDate > dates[dates.length - 1],
     )
     .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
@@ -55,7 +92,72 @@ export function WeekPlanScreen() {
           co masz w domu. Jeśli jakiś dzień nie wyjdzie, przesuń
           czynność albo pomiń ją tym razem.
         </AppText>
-
+        <AppText style={styles.weeklyLoad}>
+          Szacowany czas regularnych czynności w tym tygodniu: {weeklyLoad.estimatedMinutes} min
+        </AppText>
+        {weeklyLoad.sessionTarget ? (
+          <AppText style={styles.weeklyLoad}>
+            Orientacyjnie na sesję: {weeklyLoad.sessionTarget.minMinutes}–{weeklyLoad.sessionTarget.maxMinutes} min
+          </AppText>
+        ) : null}
+        {manualOverload ? (
+          <View style={styles.loadWarning} accessibilityRole="alert">
+            <AppText style={styles.warningText}>
+              Trochę obciążyłeś planowany harmonogram! Możesz zmienić czynności i/lub częstotliwość lub zaakceptować obecny plan.
+            </AppText>
+            <AppText style={styles.warningTitle}>
+              Zmiany zwiększające obciążenie:
+            </AppText>
+            {manualOverloadChanges.length > 0 ? (
+              manualOverloadChanges.map((change) => (
+                <View key={change.taskId}>
+                  <AppText style={styles.warningText}>
+                    {change.title}: {change.details.join('; ')}
+                  </AppText>
+                  <AppText style={styles.warningText}>
+                    Sesje:{" "}
+                    {change.sessions
+                      .map(
+                        (session) =>
+                          `${formatFullDate(session.date)} (${session.baselineMinutes} → ${session.currentMinutes} min)`,
+                      )
+                      .join('; ')}
+                  </AppText>
+                </View>
+              ))
+            ) : (
+              <AppText style={styles.warningText}>
+                Sprawdź częstotliwość i czas czynności w sesjach przekraczających zakres.
+              </AppText>
+            )}
+          </View>
+        ) : null}
+        {!weeklyLoad.feasible ? (
+          <View style={styles.loadWarning} accessibilityRole="alert">
+            <AppText style={styles.warningTitle}>
+              Popraw te kwestie w harmonogramie:
+            </AppText>
+            {weeklyLoad.conflicts.map((conflict) => (
+              <AppText key={`${conflict.reason}-${conflict.date}-${conflict.taskIds.join('-')}`} style={styles.warningText}>
+                {loadConflictMessage(conflict, state.tasks)}
+              </AppText>
+            ))}
+          </View>
+        ) : null}
+        {weeklyLoad.feasible &&
+        weeklyLoad.aboveTargetSessions.length > 0 &&
+        !manualOverload ? (
+          <AppText style={styles.weeklyLoad}>
+            Czas niektórych sesji przekracza orientacyjny zakres. Wszystkie wymagane czynności zostały zachowane.
+          </AppText>
+        ) : null}
+        {weeklyLoad.feasible &&
+        weeklyLoad.aboveTargetSessions.length === 0 &&
+        weeklyLoad.belowTargetSessions.length > 0 ? (
+          <AppText style={styles.weeklyLoad}>
+            Nie dodano czynności tylko po to, aby wypełnić orientacyjny czas.
+          </AppText>
+        ) : null}
         {selectedPets.length > 0 ||
         selectedNeeds.length > 0 ||
         state.home.legacyPetNote ||
@@ -107,6 +209,30 @@ export function WeekPlanScreen() {
           }
         />
 
+        {periodic.length > 0 ? (
+          <View style={styles.upcomingSection}>
+            <AppText style={styles.sectionTitle}>Czynności okresowe</AppText>
+            <AppText style={styles.periodicSummary}>
+              Poza regularnym obciążeniem tygodnia.
+            </AppText>
+            <View style={styles.upcomingList}>
+              {periodic.map((task) => (
+                <Pressable
+                  key={task.id}
+                  onPress={() => setSelected(task)}
+                  accessibilityRole="button"
+                  style={styles.upcomingItem}
+                >
+                  <AppText style={styles.upcomingTitle}>{task.title}</AppText>
+                  <AppText style={styles.upcomingNote}>
+                    {frequencyDescription(task)} · {task.minutes} min · najbliżej: {formatFullDate(task.dueDate)}
+                  </AppText>
+                </Pressable>
+              ))}
+            </View>
+          </View>
+        ) : null}
+
         {upcoming.length > 0 ? (
           <View style={styles.upcomingSection}>
             <AppText style={styles.sectionTitle}>
@@ -125,7 +251,7 @@ export function WeekPlanScreen() {
                     {task.title}
                   </AppText>
                   <AppText style={styles.upcomingNote}>
-                    {task.scheduleNote ?? 'Rzadsza czynność'}
+                    {frequencyDescription(task)}
                   </AppText>
                 </Pressable>
               ))}
@@ -159,6 +285,36 @@ const styles = StyleSheet.create({
     color: '#77766f',
     fontSize: 13,
     lineHeight: 21,
+    fontFamily: fontFamilies.regular,
+  },
+  weeklyLoad: {
+    color: '#3b742f',
+    fontSize: 13,
+    lineHeight: 20,
+    fontFamily: fontFamilies.medium,
+  },
+  loadWarning: {
+    borderRadius: 16,
+    backgroundColor: '#fcebea',
+    padding: 14,
+    gap: 4,
+  },
+  warningTitle: {
+    color: '#a8322b',
+    fontSize: 13,
+    fontFamily: fontFamilies.medium,
+  },
+  warningText: {
+    color: '#a8322b',
+    fontSize: 12,
+    lineHeight: 18,
+    fontFamily: fontFamilies.regular,
+  },
+  periodicSummary: {
+    marginBottom: 10,
+    color: '#77766f',
+    fontSize: 12,
+    lineHeight: 18,
     fontFamily: fontFamilies.regular,
   },
   specialNeeds: {

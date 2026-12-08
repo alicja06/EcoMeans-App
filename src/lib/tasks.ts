@@ -229,8 +229,6 @@ export function frequencyLabel(
   scheduleNote?: string | null,
   customRule?: CustomFrequencyRule | null,
 ): string {
-  if (scheduleNote) return scheduleNote;
-
   if (frequency === "custom" && customRule) {
     const interval = safeInterval(customRule.interval);
 
@@ -256,6 +254,8 @@ export function frequencyLabel(
 
     return `Co ${interval} mies. – ${ORDINAL_NAMES[pattern.ordinal]} ${WEEKDAY_NAMES[pattern.weekday]}`;
   }
+
+  if (scheduleNote) return scheduleNote;
 
   if (frequency === "custom") {
     const days = customDays ?? 7;
